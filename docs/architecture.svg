@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="940" height="445" viewBox="0 0 940 445" role="img" aria-labelledby="title description">
+  <title id="title">Triton Guard trace architecture</title>
+  <desc id="description">Each file contains one kind of trace. On a CPU, inspect routes a batch trace to replay, page events to check_lifetime, or speculative rounds to check_rollback. Minimize a failing trace to produce a standalone Python test.</desc>
+  <defs>
+    <g id="lane">
+      <rect width="313" height="78" rx="10" fill="#182e42" stroke="#2a465e"/>
+      <rect x="526" width="354" height="78" rx="10" fill="#163338" stroke="#275052"/>
+      <path d="M314 39H515m-7-6 7 6-7 6" fill="none" stroke="#7794ae" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+      <rect x="345" y="21" width="144" height="36" rx="18" fill="#101c2a" stroke="#51677e"/>
+    </g>
+    <g id="page" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none">
+      <path d="M2 3a2 2 0 0 1 2-2h13l7 7v18a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2zM17 1v7h7M8 14h10M8 20h7"/>
+    </g>
+  </defs>
+
+  <rect width="940" height="445" rx="16" fill="#101c2a"/>
+  <g font-family="system-ui, sans-serif" fill="#edf5fc">
+    <g font-size="21" font-weight="600">
+      <text x="30" y="43">Worker or test harness</text>
+      <text x="556" y="43">Offline CPU checks</text>
+    </g>
+    <text x="447" y="42" font-size="16" font-weight="600" text-anchor="middle" fill="#b5c7da">JSON Lines</text>
+    <rect x="815" y="18" width="95" height="33" rx="7" fill="#1a4643"/>
+    <text x="862.5" y="40" text-anchor="middle" font-family="ui-monospace, Consolas, monospace" font-size="16" fill="#9ae7cc">inspect</text>
+
+    <path d="M447 58V345" stroke="#485e73" stroke-width="1.5" stroke-dasharray="4 6"/>
+    <use href="#lane" x="30" y="66"/>
+    <use href="#lane" x="30" y="159"/>
+    <use href="#lane" x="30" y="252"/>
+    <g fill="none" stroke="#99d8fa" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <g transform="translate(48 91)">
+        <rect width="30" height="27" rx="4"/>
+        <path d="M10 0v27M20 0v27M0 13.5h30"/>
+        <path d="M10 0h10v13.5H10z" fill="#99d8fa"/>
+      </g>
+      <g transform="translate(63 198)">
+        <rect x="-6" y="-6" width="12" height="12" rx="2"/>
+        <path d="M-14 2A14 14 0 0 1 9-11m-6 0h6v-6M14-2A14 14 0 0 1-9 11m6 0h-6v6"/>
+      </g>
+      <g transform="translate(48 276)">
+        <path d="M5 23V8M5 19c0-8 19-3 19-11"/>
+        <circle cx="5" cy="4" r="4"/>
+        <circle cx="24" cy="4" r="4" fill="#99d8fa"/>
+        <circle cx="5" cy="27" r="4"/>
+      </g>
+    </g>
+    <g font-size="18" font-weight="600">
+      <text x="96" y="99">vLLM slot plan</text>
+      <text x="96" y="192">KV page allocator</text>
+      <text x="96" y="285">SGLang verification</text>
+      <text x="577" y="99">Do slots match the block table?</text>
+      <text x="577" y="192">Who owns this page?</text>
+      <text x="577" y="285">Is the copied state current?</text>
+    </g>
+    <g font-family="ui-monospace, Consolas, monospace" font-size="16">
+      <g fill="#a9e4ff">
+        <text x="96" y="125">TraceWriter.capture</text>
+        <text x="96" y="218">LifetimeTrace</text>
+        <text x="96" y="311">sglang_verify_events</text>
+      </g>
+      <g fill="#9ae7cc">
+        <text x="577" y="125">replay</text>
+        <text x="577" y="218">check_lifetime</text>
+        <text x="577" y="311">check_rollback</text>
+      </g>
+    </g>
+    <g fill="#cfdfec" font-size="16" text-anchor="middle">
+      <text x="447" y="111">Batches</text>
+      <text x="447" y="204">Page events</text>
+      <text x="447" y="297">Round events</text>
+    </g>
+
+    <path d="M30 353H910" stroke="#3c5166"/>
+    <use href="#page" x="31" y="375" color="#ffcd99"/>
+    <g font-size="17" font-weight="600">
+      <text x="69" y="395" fill="#ffcd99">Export a failing case</text>
+      <text x="556" y="395">Reproduce the finding</text>
+    </g>
+    <path d="M480 390h55m-7-6 7 6-7 6" fill="none" stroke="#7794ae" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    <g font-family="ui-monospace, Consolas, monospace" font-size="16" fill="#e0eaf5">
+      <text x="30" y="425">triton-guard minimize trace.jsonl --out repro</text>
+      <text x="556" y="425">python -B -S repro/test_repro.py</text>
+    </g>
+  </g>
+</svg>

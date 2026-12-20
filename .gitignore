@@ -17,3 +17,12 @@ htmlcov/
 /my-views/
 /trace.jsonl
 /reproducer/
+/repro/
+/late-write/
+/middle/
+/engine-run/
+/models/
+/smol-reference/
+/smol-kernels/
+/pythia-reference/
+/pythia-kernels/

@@ -12,9 +12,15 @@ license = "Apache-2.0"
 license-files = ["LICENSE"]
 keywords = ["triton", "tensor", "inference", "layout", "testing"]
 classifiers = [
-    "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Typing :: Typed",
 ]
 
@@ -24,6 +30,8 @@ triton-guard = "triton_guard.cli:main"
 [project.urls]
 Homepage = "https://github.com/tgghzyh/triton-guard"
 Issues = "https://github.com/tgghzyh/triton-guard/issues"
+Documentation = "https://github.com/tgghzyh/triton-guard#quick-start"
+Changelog = "https://github.com/tgghzyh/triton-guard/blob/main/CHANGELOG.md"
 
 [tool.hatch.version]
 path = "src/triton_guard/__init__.py"

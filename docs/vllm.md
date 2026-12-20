@@ -52,6 +52,31 @@ The tests use an offline engine fixture and CPU tensors. The pinned
 method experiment below uses CPU substitutes for two GPU operations.
 These checks do not establish compatibility with a live engine.
 
+## Measure a local engine
+
+On an available GPU, use a compatible vLLM installation and a small local
+full-attention model such as Qwen3-0.6B. The [driver](../examples/vllm_generate.py)
+requires one visible device, uses FP16 weights, sets a 128-token context
+limit and requests a 64 MiB KV pool. It disables prefix caching and engine
+multiprocessing. Use a new output directory.
+
+```sh
+CUDA_VISIBLE_DEVICES=0 python examples/vllm_generate.py "$MODEL_DIR" --out engine-run
+triton-guard inspect engine-run/capture-0.jsonl
+```
+
+One untimed warm-up establishes a greedy reference for four prompts.
+Each pair alternates whether observation is enabled first or second.
+The driver compares all returned token IDs, checks that all four requests
+appear in each recording, and writes per-call wall times, trace sizes and
+the median paired overhead to `results.json`. Timings include the Python
+call and synchronization. The observed path includes capture and disk I/O.
+Use more pairs with `--pairs` to characterize local variation.
+
+Peak allocation is PyTorch's process statistic. It excludes memory held
+outside its allocator. The timing field is a diagnostic cost for this
+workload. It does not measure production throughput.
+
 ## Capture in a worker test
 
 Wrap the worker loop that already drives your runner. Use a new file

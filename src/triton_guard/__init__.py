@@ -14,7 +14,7 @@ from .verify import BundleCheck, verify_bundle
 from .vllm import capture_vllm, capture_vllm_batch, capture_vllm_llm
 from .writes import WriteCheck, check_writes
 
-__version__ = "0.9.0"
+__version__ = "1.0.0"
 
 __all__ = [
     "BundleCheck",

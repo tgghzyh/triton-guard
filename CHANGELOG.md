@@ -1,5 +1,12 @@
 # Changes
 
+## 1.0.0
+
+- Document the 1.x compatibility policy for CPU checks, trace formats, bundles and CLI exit codes.
+- Add a real-model KV replay with clean, single-token and cross-request controls. Compare two vLLM Triton kernels with an independent tensor planner on CPU.
+- Provide a paired vLLM generation driver for testing output equivalence and recording costs on one device.
+- Add a recorded wrong-slot example, bilingual quick starts, an architecture diagram and a guide for new trace producers.
+
 ## 0.9.0
 
 - Inspect a captured trace with one command, including counts, the first diagnostic and a suggested next check.

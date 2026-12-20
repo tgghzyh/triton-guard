@@ -9,11 +9,11 @@ can run on a CPU.
 
 ## Quick start
 
-Use Python 3.10+ in a virtual environment at the root of this checkout.
-The core package uses only the standard library at runtime.
+Use Python 3.10+ in a virtual environment. The core checks need no GPU,
+model weights or third-party runtime dependencies.
 
 ```sh
-python -m pip install .
+python -m pip install triton-guard
 triton-guard demo sglang-51164
 triton-guard minimize --out late-write
 triton-guard verify late-write
@@ -31,6 +31,41 @@ Use a fresh output directory on each run.
 **Reviewing a bug report?** Run `triton-guard verify` on its directory.
 The first command expects a clean trace. The second expects the exact
 reported failure and reads only `report.json` and `trace.jsonl`.
+
+## Replay a real vLLM run
+
+Version 1.1 includes two recordings from Qwen3-0.6B on one NVIDIA A10.
+To try this checkout before the next release, run `python -m pip install .`
+at the repository root. The following command then works from any directory.
+
+```sh
+triton-guard audit-run --example boundary
+```
+
+Check **10 pairs, 140 batches and 3,160 planned writes** on a CPU. In the
+original experiment each request crossed a page boundary. Recording added
+a median 2.00% to paired generation time in this workload.
+[Read the measurements and limits](docs/vllm-runs.md).
+
+### When every batch passes
+
+In this [three-step example](examples/prefix-overwrite.jsonl), request
+`r0` pauses, `r1` writes slot 8, then `r0` returns expecting its original
+prefix. Every address agrees with the page table in its own batch.
+Export the conflicting steps from the installation and replay them locally.
+
+```sh
+triton-guard minimize --continuity --out resumed
+triton-guard verify resumed
+```
+
+```text
+REPRODUCED  continuity  prefix_overwrite  step 2  request r0
+```
+
+Use [continuity](docs/continuity.md) for consecutive, append-only batches
+with stable page assignments. For legitimate page moves, rollback or
+preemption, check [allocation events](docs/lifetime.md) separately.
 
 ## One misplaced token
 
@@ -92,6 +127,8 @@ can review the bundled Python and run `python -B -S repro/test_repro.py`.
 
 | Symptom | Start here |
 | --- | --- |
+| A paused request resumes with the wrong prefix | [Check adjacent steps and page reuse](docs/continuity.md) |
+| A benchmark report disagrees with captured requests | [Audit a run](docs/vllm-runs.md) or [measure token delivery](docs/vllm-profile.md) |
 | A request writes to an unexpected page or cached prefix | [vLLM capture](docs/vllm.md) or [paged KV inputs](docs/paged.md) |
 | An old write completes after a page changes owners | [Record allocations, shares and writes](docs/lifetime.md) |
 | Speculative decoding selects a discarded candidate | [Check one path](docs/speculative.md) or [replay multiple rounds](docs/rollback.md) |

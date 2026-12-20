@@ -10,6 +10,19 @@ Triton examples. The CUDA version in the PyTorch package identifies the
 build of the library. The example's `device` and `interpreter` fields
 identify the execution mode.
 
+## vLLM generation on CUDA
+
+The [Qwen3-0.6B capture study](vllm-runs.md) used Triton Guard 1.0.0
+on one NVIDIA A10. Both workloads ran ten pairs of generation calls.
+All timed outputs matched the corresponding warm-up token for token.
+Median paired capture overhead was 2.27% for four short prompts and
+2.00% for four inputs around a 64-token page boundary. These numbers
+include recording and synchronization on that engine.
+
+Triton Guard 1.1 can [audit both archives offline](vllm-runs.md#audit-the-archives).
+They contain 260 batches and 4,050 planned writes. The timing results
+belong to the original 1.0.0 runs.
+
 ## SGLang Mamba on CUDA
 
 We ran the [pinned before and after implementations](../examples/README.md#run-the-sglang-mamba-kernel)

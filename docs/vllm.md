@@ -6,6 +6,10 @@ Use this adapter inside a worker test with an initialized vLLM v1
 calls. It records the physical slots prepared for a batch before the
 attention kernels run. It does not change class methods or other workers.
 
+To try the checker without installing vLLM, [audit the two archived A10
+runs](vllm-runs.md#audit-the-archives) on a CPU. To measure first-token
+and inter-token latency on your own engine, see the [profiler](vllm-profile.md).
+
 ## Capture an offline generation
 
 Use a fresh Python process with Triton Guard and a compatible vLLM
@@ -32,8 +36,14 @@ with capture_vllm_llm(llm, "trace.jsonl"):
     outputs = llm.generate(["One small step", "An ocean"], params)
 ```
 
-Run `triton-guard replay trace.jsonl` on any machine with Triton Guard.
-For an observed slot mismatch, see [how to export a standalone test](reproduce.md).
+Run `triton-guard replay trace.jsonl` to check each batch independently.
+For consecutive, append-only batches in one fixed pool, also run
+`triton-guard continuity trace.jsonl`. It follows each request alias
+through row reordering and pauses, checks that its next append starts at
+the previous length and checks that existing pages stay in place. A first
+observation can include cached tokens. Use replay alone for partial traces
+or workloads with legitimate relocation or rollback. See
+[how to export a standalone test](reproduce.md) for a diagnosed mismatch.
 
 The helper attaches to the [in-process executor](https://github.com/vllm-project/vllm/blob/96ffb1458167c439633d63d7b8b1f4cb39029997/vllm/v1/engine/llm_engine.py#L154-L156)
 of this `LLM` instance. It requires eager execution, tensor, pipeline
@@ -48,30 +58,35 @@ invalid batch is written. An empty recording raises `RuntimeError` on
 normal exit. If generation itself raises, its exception propagates.
 Treat any partial trace as a record of only the completed observations.
 
-The tests use an offline engine fixture and CPU tensors. The pinned
-method experiment below uses CPU substitutes for two GPU operations.
-These checks do not establish compatibility with a live engine.
+The CPU tests use an offline engine fixture and the pinned method
+experiment below substitutes two GPU operations. The separate
+[live measurements](vllm-runs.md) used Triton Guard 1.0.0 and the vLLM
+build recorded there. Check compatibility on your target build.
 
 ## Measure a local engine
 
 On an available GPU, use a compatible vLLM installation and a small local
 full-attention model such as Qwen3-0.6B. The [driver](../examples/vllm_generate.py)
-requires one visible device, uses FP16 weights, sets a 128-token context
-limit and requests a 64 MiB KV pool. It disables prefix caching and engine
-multiprocessing. Use a new output directory.
+requires one visible device, sets a 128-token context limit and requests
+a 64 MiB KV pool. The default workload uses FP16 weights, four short
+prompts and no prefix caching. Engine multiprocessing is disabled for
+all workloads. Run from the repository root with a new output directory.
 
 ```sh
 CUDA_VISIBLE_DEVICES=0 python examples/vllm_generate.py "$MODEL_DIR" --out engine-run
-triton-guard inspect engine-run/capture-0.jsonl
+triton-guard audit-run engine-run
+triton-guard continuity engine-run/capture-0.jsonl --json
 ```
 
-One untimed warm-up establishes a greedy reference for four prompts.
+One untimed warm-up establishes a greedy reference for the chosen prompts.
 Each pair alternates whether observation is enabled first or second.
-The driver compares all returned token IDs, checks that all four requests
+The driver compares all returned token IDs, checks that all requests
 appear in each recording, and writes per-call wall times, trace sizes and
 the median paired overhead to `results.json`. Timings include the Python
 call and synchronization. The observed path includes capture and disk I/O.
-Use more pairs with `--pairs` to characterize local variation.
+Use `--pairs` to change the sample count. See the
+[workload guide](vllm-runs.md#run-the-current-driver) for page boundaries,
+mixed request lengths, shared prefixes and dtype options.
 
 Peak allocation is PyTorch's process statistic. It excludes memory held
 outside its allocator. The timing field is a diagnostic cost for this

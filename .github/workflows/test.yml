@@ -27,6 +27,8 @@ jobs:
           paged: paged.jsonl
           speculative: speculative.jsonl
           replay: replay.jsonl
+          continuity: docs/results/vllm-short/capture-0.jsonl
+          audit-run: docs/results/vllm-boundary
           lifetime: lifetime.jsonl
           rollback: rollback.jsonl
           baseline: examples/perf-before.json
@@ -35,7 +37,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        python: ["3.10", "3.12", "3.14"]
+        python: ["3.10", "3.11", "3.12", "3.13", "3.14"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -46,6 +48,12 @@ jobs:
       - run: python -m pip install --no-deps dist/*.whl
       - run: python -m unittest discover -s tests -v
       - run: triton-guard demo
+      - run: triton-guard continuity docs/results/vllm-boundary/capture-0.jsonl --json
+      - run: triton-guard audit-run docs/results/vllm-short --json
+      - run: triton-guard audit-run --example boundary --json
+      - run: triton-guard minimize --continuity --out resumed
+      - run: triton-guard verify resumed
+      - run: python -B -S resumed/test_repro.py
       - run: triton-guard minimize examples/vllm-trace.jsonl --out repro
       - run: triton-guard verify repro
       - name: Check the recorded failure and exit status

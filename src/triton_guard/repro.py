@@ -7,6 +7,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from .continuity import check_continuity
 from .inspection import TRACE_CHECKERS, trace_command
 from .lifetime import LifetimeTrace
 from .trace import read_events
@@ -17,18 +18,26 @@ _Check = Callable[[_Trace], _Record]
 
 # Static entry points. No fields from a trace are interpolated into Python.
 _IMPORTS = {
+    "continuity": ("continuity", "check_continuity"),
     "replay": ("trace", "replay"),
     "lifetime": ("lifetime", "check_lifetime"),
     "rollback": ("rollback", "check_rollback"),
 }
 _EXTRA = {
+    "continuity": ("continuity",),
     "replay": (),
     "lifetime": ("lifetime",),
     "rollback": ("speculative", "rollback"),
 }
 
 
-def _demo() -> _Trace:
+def _demo(continuity: bool) -> _Trace:
+    if continuity:
+        package = Path(__file__).resolve().parent
+        path = package / "_prefix-overwrite.jsonl"
+        if package.parent.name == "src" and not path.exists():
+            path = package.parent.parent / "examples" / "prefix-overwrite.jsonl"
+        return list(read_events(path))
     trace = LifetimeTrace()
     trace.allocate(0, "A", 5)
     delayed = trace.plan_write("A", 5)
@@ -40,11 +49,7 @@ def _demo() -> _Trace:
     return trace.events
 
 
-def _batch(events: _Trace, first: _Record) -> _Trace:
-    # A batch has no dependencies on the preceding steps. Retain the
-    # conflicting writer or cached prefix owner as well as the offending row.
-    batch = next(e for e in events if e["step"] == first["step"])
-    names = {first["request"], first["other_request"]}
+def _rows(batch: _Record, names: set[str | None]) -> _Record:
     keep = []
     slots = []
     start = 0
@@ -57,7 +62,25 @@ def _batch(events: _Trace, first: _Record) -> _Trace:
     reduced = dict(batch, slot_mapping=slots)
     for field in ("requests", "lengths", "prefix_lengths", "block_table"):
         reduced[field] = [batch[field][i] for i in keep]
-    return [reduced]
+    return reduced
+
+
+def _window(events: _Trace, first: _Record) -> _Trace:
+    # Keep the original coordinates. An observed pause must not turn into
+    # a gap in the capture. If a witness appears again, keep every one of
+    # its appends so reduction cannot introduce a new prefix discontinuity.
+    reduced = []
+    request = first["request"]
+    selected = {request, first.get("other_request")}
+    for batch in events:
+        step = batch["step"]
+        if step in (first["previous_step"], first["step"]):
+            reduced.append(_rows(batch, {request}))
+        elif first["previous_step"] < step < first["step"]:
+            if selected.isdisjoint(batch["requests"]):
+                selected.add(batch["requests"][0])
+            reduced.append(_rows(batch, selected))
+    return reduced
 
 
 def _producer(e: _Record, first: _Record) -> bool:
@@ -161,7 +184,7 @@ class TestTrace(unittest.TestCase):
         observed = {function}(read_events(folder / "trace.jsonl"))
         self.assertFalse(observed.ok)
         self.assertNotEqual(observed.kind, "incomplete")
-        self.assertEqual(observed.as_dict(), expected)
+        self.assertEqual(observed.{serialize}(), expected)
         print(observed)
 
 
@@ -183,7 +206,11 @@ def _write(out: Path, events: _Trace, report: _Record) -> None:
             for event in events
         ),
         "report.json": json.dumps(report, indent=2, sort_keys=True) + "\n",
-        "test_repro.py": _TEST.format(module=module, function=function),
+        "test_repro.py": _TEST.format(
+            module=module,
+            function=function,
+            serialize="diagnostic" if command == "continuity" else "as_dict",
+        ),
         "guard_snapshot/__init__.py": "",
         "LICENSE": license_file.read_text("utf-8"),
         "README.md": (
@@ -209,7 +236,13 @@ def _write(out: Path, events: _Trace, report: _Record) -> None:
             stream.write(content)
 
 
-def minimize(path: str | Path | None, out: str | Path, *, budget: int = 256) -> _Record:
+def minimize(
+    path: str | Path | None,
+    out: str | Path,
+    *,
+    budget: int = 256,
+    continuity: bool = False,
+) -> _Record:
     """Write one reproducible failure to a new folder. None runs a synthetic example.
 
     The budget bounds trial replays of ordered histories. A final replay
@@ -219,20 +252,31 @@ def minimize(path: str | Path | None, out: str | Path, *, budget: int = 256) -> 
 
     if type(budget) is not int or budget < 1:
         raise ValueError("budget must be a positive integer")
-    events = _demo() if path is None else list(read_events(path))
+    events = _demo(continuity) if path is None else list(read_events(path))
     command = trace_command(events[0])
-    checker = TRACE_CHECKERS[command]
+    if continuity:
+        if command != "replay":
+            raise ValueError("continuity requires a recorded batch trace")
+        # A per-batch finding still uses the original one-batch reproducer.
+        if check_continuity(events).batch is None:
+            command = "continuity"
 
     def check(records: _Trace) -> _Record:
-        return checker(records).as_dict()
+        if command == "continuity":
+            return check_continuity(records).diagnostic()
+        return TRACE_CHECKERS[command](records).as_dict()
 
     first = check(events)
     if first["ok"] or first["kind"] == "incomplete":
         raise ValueError(f"no reproducible failure ({first['kind']})")
 
     relative: set[str] = set()
-    if command == "replay":
-        reduced, trials, limited = _batch(events, first), 0, False
+    if command == "continuity":
+        reduced, trials, limited = _window(events, first), 0, False
+    elif command == "replay":
+        batch = next(e for e in events if e["step"] == first["step"])
+        names = {first["request"], first["other_request"]}
+        reduced, trials, limited = [_rows(batch, names)], 0, False
         relative = {"row", "other_row", "slot_index"}
     else:
         reduced, trials, limited = _history(events, check, first, budget)
@@ -250,8 +294,8 @@ def minimize(path: str | Path | None, out: str | Path, *, budget: int = 256) -> 
         trials=trials,
         limit_reached=limited,
     )
-    if command == "replay":
+    if command in ("replay", "continuity"):
         report["rows_before"] = sum(len(e["requests"]) for e in events)
-        report["rows_after"] = len(reduced[0]["requests"])
+        report["rows_after"] = sum(len(e["requests"]) for e in reduced)
     _write(Path(out), reduced, report)
     return report

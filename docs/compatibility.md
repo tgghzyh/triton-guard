@@ -20,11 +20,19 @@ identifies its record format. Bundle `report.json` records the package
 version that produced it. Keep aliases local to a recording. A change in
 request order does not imply a change of ownership.
 
+Version 1.1 adds [continuity](continuity.md) for complete append-only
+recordings and [audit-run](vllm-runs.md) for paired generation directories.
+Existing `inspect` and `replay` callers keep their per-batch behavior.
+Use 1.1 or later to verify bundles created with `minimize --continuity`.
+Run reports from 1.0 lack per-file checksums. Look at `hashes_checked` in
+the audit summary to see how many captures had a digest to compare.
+
 ## Interpret the exit status
 
 | Command | 0 | 1 | 2 |
 | --- | --- | --- | --- |
 | `inspect`, `replay`, `lifetime`, `rollback` | Checked observations agree | First disagreement found | Missing evidence, invalid input or read error |
+| `continuity`, `audit-run` | Observations and any supplied run metadata agree | A trace, coverage, timing or token verdict disagrees | Gap, changed pool geometry, missing files or invalid input |
 | `minimize` | Wrote a reproducer | — | No reproducible failure, invalid path or input |
 | `verify` | The expected failure recurred | Finding changed or disappeared | Insufficient evidence, malformed or missing files |
 | `demo` | Before and after match the case expectations | Unexpected result | Unknown case or invalid arguments |

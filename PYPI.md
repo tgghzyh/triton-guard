@@ -1,0 +1,51 @@
+# Triton Guard
+
+Find a KV cache write that lands in the wrong slot even when the address
+is in bounds. Check a worker's planned writes, track page reuse and turn a
+failure into a small test another developer can run on a CPU.
+
+[中文指南](https://github.com/tgghzyh/triton-guard/blob/main/README.zh-CN.md) · [Architecture](https://github.com/tgghzyh/triton-guard/blob/main/docs/architecture.md) · [Experiments](https://github.com/tgghzyh/triton-guard/blob/main/docs/evidence.md)
+
+## Try a late write
+
+Use Python 3.10 or newer in a virtual environment. The core package has
+no third-party runtime dependencies. This built-in example needs no GPU,
+model weights or source checkout. Choose a fresh output directory.
+
+```sh
+python -m pip install triton-guard
+triton-guard minimize --out late-write
+triton-guard verify late-write
+```
+
+```text
+REPRODUCED  lifetime  stale_write  step 3  request r0
+```
+
+Request `r0` scheduled a write to block 5. Another request owned that
+block by the time the write completed. The reduced report keeps four of
+six events. Use `verify` to confirm a recorded failure and
+`triton-guard inspect trace.jsonl` to check a fresh recording after a fix.
+
+## Follow a paused request
+
+```sh
+triton-guard minimize --continuity --out resumed
+triton-guard verify resumed
+```
+
+The built-in example reports `prefix_overwrite` at step 2. All three
+batches pass individually. While one request was paused, another request
+targeted a slot that the first still needed.
+
+## Check your own workload
+
+- Run `triton-guard audit-run --example boundary` to [recheck 140 batches](https://github.com/tgghzyh/triton-guard/blob/main/docs/vllm-runs.md) from a single A10 on your CPU. The recording ships with the wheel.
+- Use [continuity](https://github.com/tgghzyh/triton-guard/blob/main/docs/continuity.md) on an append-only recording to find unexpected page changes or overwritten prefixes across steps.
+- [Capture a supported vLLM worker](https://github.com/tgghzyh/triton-guard/blob/main/docs/vllm.md) in an existing single-device, in-process eager test. Recording can synchronize the GPU.
+- [Inspect a trace](https://github.com/tgghzyh/triton-guard/blob/main/docs/inspect.md) and [share a reduced report](https://github.com/tgghzyh/triton-guard/blob/main/docs/reproduce.md). Review aliases, page IDs and lengths before sharing.
+- [Trace page ownership](https://github.com/tgghzyh/triton-guard/blob/main/docs/lifetime.md) or [check speculative rollback](https://github.com/tgghzyh/triton-guard/blob/main/docs/rollback.md).
+
+Slot checks compare a write plan with the recorded page table. A table
+and a plan can agree on the same wrong page. Checking actual memory
+contents or ownership requires additional observations.

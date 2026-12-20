@@ -124,10 +124,10 @@ def _check_batch(data: Mapping[str, Any]) -> TraceCheck:
     )
 
 
-def replay(events: Iterable[Mapping[str, Any]]) -> TraceCheck:
-    """Check the whole stream for invalid input, retaining the first mismatch."""
+def _checked_batches(
+    events: Iterable[Mapping[str, Any]],
+) -> Iterator[tuple[Mapping[str, Any], TraceCheck]]:
     last = -1
-    failure = None
     for number, event in enumerate(events, 1):
         try:
             report = _check_batch(event)
@@ -136,10 +136,17 @@ def replay(events: Iterable[Mapping[str, Any]]) -> TraceCheck:
             last = event["step"]
         except (TypeError, ValueError) as exc:
             raise ValueError(f"line {number}: {exc}") from exc
-        if failure is None and not report.ok:
-            failure = report
+        yield event, report
     if last == -1:
         raise ValueError("empty trace")
+
+
+def replay(events: Iterable[Mapping[str, Any]]) -> TraceCheck:
+    """Check the whole stream for invalid input, retaining the first mismatch."""
+    failure = None
+    for _, report in _checked_batches(events):
+        if failure is None and not report.ok:
+            failure = report
     return failure if failure is not None else TraceCheck(PagedKVCheck("ok"))
 
 

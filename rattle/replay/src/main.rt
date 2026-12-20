@@ -60,6 +60,36 @@ fn main() {
             println!("{valid}");
             continue;
         }
+        if first.as_str() == "edge" {
+            let live: u32 = args.next().unwrap().parse().unwrap();
+            let child: u32 = args.next().unwrap().parse().unwrap();
+            let parent_code: u32 = args.next().unwrap().parse().unwrap();
+            let previous_code: u32 = args.next().unwrap().parse().unwrap();
+            assert!(live > 0);
+            let extends = rowguard::accepted_edge(live, child, parent_code, previous_code);
+            println!("{extends}");
+            continue;
+        }
+        if first.as_str() == "resolution" {
+            let accepted: u32 = args.next().unwrap().parse().unwrap();
+            let copies: u32 = args.next().unwrap().parse().unwrap();
+            let complete = rowguard::resolution_complete(accepted, copies);
+            println!("{complete}");
+            continue;
+        }
+        if first.as_str() == "round" {
+            let owner: u32 = args.next().unwrap().parse().unwrap();
+            let actor: u32 = args.next().unwrap().parse().unwrap();
+            let current: u32 = args.next().unwrap().parse().unwrap();
+            let tag: u32 = args.next().unwrap().parse().unwrap();
+            let phase: u32 = args.next().unwrap().parse().unwrap();
+            let action: u32 = args.next().unwrap().parse().unwrap();
+            assert!(phase <= 2);
+            assert!(action < 2);
+            let allowed = rowguard::round_action(owner, actor, current, tag, phase, action);
+            println!("{allowed}");
+            continue;
+        }
         if first.as_str() == "conflict" {
             let capacity: u32 = args.next().unwrap().parse().unwrap();
             let start: u32 = args.next().unwrap().parse().unwrap();

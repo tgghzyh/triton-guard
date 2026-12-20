@@ -273,3 +273,59 @@ pub fn reference_valid(
     }
     (member as u64) + (joining as u64) == 1
 }
+
+/// Zero codes denote the pre-draft state. A candidate i has code i + 1.
+/// A live child can extend the accepted path only from its exact parent.
+/// The caller supplies the recorded parent for each child within the tree.
+#[total]
+pub fn accepted_edge(live: u32, child: u32, parent_code: u32, previous_code: u32) -> bool
+    requires { 0 < live }
+    ensures {
+        (result ≡ true →
+            (child < live) × (parent_code ≤ child) × (parent_code ≡ previous_code)) ×
+        (child < live → parent_code ≤ child → parent_code ≡ previous_code → result ≡ true)
+    }
+{
+    if child >= live {
+        return false;
+    }
+    if parent_code > child {
+        return false;
+    }
+    parent_code == previous_code
+}
+
+/// A rejected draft closes with no copy. A nonempty path needs one copy.
+#[total]
+pub fn resolution_complete(accepted: u32, copies: u32) -> bool
+    ensures {
+        (accepted ≡ 0 → result ≡ eqb copies 0) ×
+        (0 < accepted → result ≡ eqb copies 1)
+    }
+{
+    if accepted == 0 {
+        return copies == 0;
+    }
+    copies == 1
+}
+
+/// A round is awaiting resolution (0), awaiting a copy (1), or closed (2).
+/// Only resolution and copy events can be submitted to an open round.
+#[total]
+pub fn round_action(
+    owner: u32, actor: u32, current: u32, tag: u32, phase: u32, action: u32
+) -> bool
+    requires { (phase ≤ 2) × (action < 2) }
+    ensures {
+        (result ≡ true → (owner ≡ actor) × (current ≡ tag) × (phase ≡ action)) ×
+        (owner ≡ actor → current ≡ tag → phase ≡ action → result ≡ true)
+    }
+{
+    if owner != actor {
+        return false;
+    }
+    if current != tag {
+        return false;
+    }
+    phase == action
+}

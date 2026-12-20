@@ -328,6 +328,13 @@ def main(argv: list[str] | None = None) -> int:
         help="Fail unless both tools run and pass",
     )
     gate.add_argument("--json", action="store_true")
+    for command_parser in (prove, gate):
+        command_parser.add_argument(
+            "--coverage", type=Path, help="Independent scheduler plan in JSON Lines"
+        )
+    gate.add_argument(
+        "--require-coverage", action="store_true", help="Fail without a coverage plan"
+    )
     perf = commands.add_parser(
         "perf", help="Compare paired inference measurements or CPU layout reports"
     )
@@ -367,12 +374,14 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Wrote {args.name} to {args.out}")
             return 0
         if args.command == "prove":
-            evidence = prove_trace(args.recording, args.out, model=args.model)
+            evidence = prove_trace(
+                args.recording, args.out, model=args.model, coverage=args.coverage
+            )
             print(
                 json.dumps(asdict(evidence))
                 if args.json
                 else f"{evidence.model}  {evidence.kind}  {evidence.detail}\n"
-                f"{evidence.decisions} distinct decisions and {evidence.claims} claims exported to {args.out}. Checks pending."
+                f"{evidence.decisions} ordered decisions and {evidence.claims} claims exported to {args.out}. Checks pending."
             )
             return 0
         if args.command == "check-proof":
@@ -384,6 +393,8 @@ def main(argv: list[str] | None = None) -> int:
                 antt=args.antt,
                 rattle=args.rattle,
                 require_formal=args.require_formal,
+                coverage=args.coverage,
+                require_coverage=args.require_coverage,
             )
             print(json.dumps(verified.as_dict()) if args.json else verified)
             return int(not verified.ok)

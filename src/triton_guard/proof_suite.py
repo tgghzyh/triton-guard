@@ -11,6 +11,7 @@ from tempfile import TemporaryDirectory
 from typing import Any
 
 from . import ownership_model, prefix_model, speculation_model
+from ._binding import bind_calls, check_plan, write_slots
 from .certificates import _HEADER
 from .proof import _check_antt, _invoke, _json, _read
 from .repro import _recording_digest
@@ -41,7 +42,30 @@ _CONTROLS: dict[str, tuple[tuple[int, ...], tuple[int, ...]]] = {
     "edge": ((4, 2, 1, 1), (4, 2, 1, 0)),
     "resolution": ((2, 1), (2, 0)),
     "round": ((5, 5, 7, 7, 1, 1), (5, 5, 8, 7, 1, 1)),
+    "newer": ((7, 8), (8, 7)),
+    "earlier": ((9, 1, 9, 0), (9, 1, 9, 1)),
+    "live_slot": ((1, 8, 4, 11), (1, 8, 4, 12)),
 }
+_NUMERIC: dict[str, tuple[tuple[tuple[int, ...], int], tuple[tuple[int, ...], int]]] = {
+    "slot": (((0, 4, 0), 0), ((2, 4, 1), 9)),
+    "owner_stamp": (((1, 0, 7, 8), 8), ((1, 1, 7, 8), 2**32)),
+    "owner_refs": (((1, 9, 9, 1, 0, 0), 2), ((1, 9, 9, 1, 1, 0), 2**32)),
+    "owner_frozen": (((0, 1), 0), ((2, 1), 1)),
+    "owner_member": (((2, 7, 7, 1), 0), ((2, 7, 8, 1), 1)),
+    "extend": (((4, 2, 1, 1), 3), ((4, 2, 1, 2), 0)),
+    "advance": (((0, 0, 3), 1), ((1, 1, 0), 3)),
+    "select": (((1, 8, 3), 10), ((0, 1, 1), 0)),
+    "commit": (
+        ((1, 3, 1, 8, 4, 0, 0, 8, 8, 8, 10), 2),
+        ((1, 3, 1, 8, 4, 0, 0, 8, 8, 7, 10), 3),
+    ),
+    "extent": (((8, 4, 4), 4), ((9, 8, 4), 1)),
+    "remaps": (((0, 0, 0, 0), 1), ((0, 0, 0, 1), 0)),
+    "hits": (((2, 1, 5, 4), 5), ((2, 3, 5, 3), 2)),
+    "consume": (((0, 2, 0, 5, 5, 2, 2), 1), ((0, 2, 0, 5, 5, 2, 1), 0)),
+}
+_WIDE_RESULTS = {"slot", "select", "owner_stamp", "owner_refs", "hits", "remaps"}
+_WIDE_ARGS = {"copy": 5, "live_slot": 3, "commit": 10}
 _MAX_DISTINCT = 8192
 _BATCH = 128
 
@@ -58,6 +82,7 @@ class TraceProof:
     events: int
     decisions: int
     claims: int
+    coverage_sha256: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,18 +120,21 @@ class TraceVerification:
 
     def __str__(self) -> str:
         status = "PASS" if self.ok else "FAIL"
+        coverage = "matched" if self.report.coverage_sha256 else "not_supplied"
         return (
             f"{status}  {self.report.model}  {self.report.kind}  expected {self.expected}  "
-            f"evidence {self.binding}  AnTT {self.antt}  Rattle {self.rattle}\n"
+            f"evidence {self.binding}  coverage {coverage}  "
+            f"AnTT {self.antt}  Rattle {self.rattle}\n"
             f"{self.error or self.report.detail}"
         )
 
 
 def _decision(name: str, args: list[int], answer: int | bool) -> _Call:
-    if name == "slot":
-        arity = 3
-        if type(answer) is not int or not 0 <= answer < 2**64:
-            raise ValueError("invalid physical slot result")
+    if name in _NUMERIC:
+        arity = len(_NUMERIC[name][0][0])
+        bits = 64 if name in _WIDE_RESULTS else 32
+        if type(answer) is not int or not 0 <= answer < 1 << bits:
+            raise ValueError(f"invalid {name} result, expected u{bits}")
     else:
         if name not in _CONTROLS or type(answer) is not bool:
             raise ValueError("unknown Rattle decision")
@@ -114,7 +142,7 @@ def _decision(name: str, args: list[int], answer: int | bool) -> _Call:
     if len(args) != arity:
         raise ValueError(f"wrong number of arguments for {name}")
     for i, arg in enumerate(args):
-        bits = 64 if name == "copy" and i == 5 else 32
+        bits = 64 if _WIDE_ARGS.get(name) == i else 32
         if type(arg) is not int or not 0 <= arg < 1 << bits:
             raise ValueError(f"{name} argument {i} does not fit u{bits}")
     return name, tuple(args), answer
@@ -135,7 +163,7 @@ def _source(claims: list[str]) -> bytes:
 
 
 def _derive_trace(
-    recording: Path, model: str, work: Path
+    recording: Path, model: str, work: Path, coverage: str | Path | None = None
 ) -> tuple[TraceProof, list[_Call], list[str]]:
     if model not in MODELS:
         raise ValueError(f"unknown model {model!r}")
@@ -150,9 +178,29 @@ def _derive_trace(
         raise ValueError("no checkable obligations for this recording")
     if max(len(result["calls"]), len(result["goals"])) > 65536:
         raise ValueError("too many obligations, use a smaller complete history")
-    calls = list(dict.fromkeys(_decision(*c) for c in result["calls"]))
-    claims = list(dict.fromkeys(result["goals"]))
-    if max(len(calls), len(claims)) > _MAX_DISTINCT:
+    if _recording_digest(events) != digest:
+        raise ValueError("extraction changed the recording")
+    calls = [_decision(*c) for c in result["calls"]]
+    failed_at = bind_calls(model, events, calls)
+    if failed_at != result["step"] or (failed_at is None) != (result["kind"] == "ok"):
+        raise ValueError("Rattle decisions disagree with the reported outcome")
+    if model == "prefix":
+        for slot_args, physical in write_slots(events):
+            if len(calls) >= 65536:
+                raise ValueError("too many prefix writes for one proof")
+            calls.append(_decision("slot", slot_args, physical))
+    plan_sha = None
+    if coverage is not None:
+        if Path(coverage).is_file() and Path(coverage).samefile(recording):
+            raise ValueError("coverage needs a separate scheduler plan")
+        plan_sha, schedule = check_plan(Path(coverage), model, events)
+        calls.extend(_decision("consume", args, end) for args, end in schedule)
+    # Preserve every occurrence, including repeated equal values. AnTT can
+    # share a fact across uses. Record the ordered references to that fact.
+    indexes: dict[str, int] = {}
+    order = [indexes.setdefault(goal, len(indexes)) for goal in result["goals"]]
+    claims = list(indexes)
+    if len(calls) > 65536 or max(len(set(calls)), len(claims)) > _MAX_DISTINCT:
         raise ValueError(
             "too many distinct obligations, use a smaller complete history"
         )
@@ -165,6 +213,7 @@ def _derive_trace(
         len(events),
         len(calls),
         len(claims),
+        plan_sha,
     )
     files = ["manifest.json"]
     for start in range(0, len(claims), _BATCH):
@@ -177,19 +226,25 @@ def _derive_trace(
         (project / "src/Lib.antt").write_bytes(_source(claims[start : start + _BATCH]))
         files.extend([f"{folder}/antt-project.json", f"{folder}/src/Lib.antt"])
     (work / "manifest.json").write_bytes(
-        _json(dict(schema=1, report=asdict(report), calls=calls))
+        _json(dict(schema=2, report=asdict(report), calls=calls, claim_order=order))
     )
     return report, calls, files
 
 
-def prove_trace(recording: str | Path, out: str | Path, *, model: str) -> TraceProof:
+def prove_trace(
+    recording: str | Path,
+    out: str | Path,
+    *,
+    model: str,
+    coverage: str | Path | None = None,
+) -> TraceProof:
     """Export claims for a complete trace without invoking any checker."""
     target = Path(out)
     if target.exists() or target.is_symlink():
         raise ValueError("proof output must be a new directory")
     with TemporaryDirectory(dir=target.parent) as folder:
         work = Path(folder)
-        report, _, files = _derive_trace(Path(recording), model, work)
+        report, _, files = _derive_trace(Path(recording), model, work, coverage)
         target.mkdir(mode=0o700)
         for name in files:
             path = target / name
@@ -202,8 +257,8 @@ def prove_trace(recording: str | Path, out: str | Path, *, model: str) -> TraceP
 def _batches(calls: list[_Call]) -> Iterator[tuple[list[str], list[str]]]:
     controls: list[_Call] = []
     for name in dict.fromkeys(c[0] for c in calls):
-        if name == "slot":
-            controls.extend([("slot", (0, 4, 0), 0), ("slot", (2, 4, 1), 9)])
+        if name in _NUMERIC:
+            controls.extend((name, values, value) for values, value in _NUMERIC[name])
         else:
             pos, neg = _CONTROLS[name]
             controls.extend([(name, pos, True), (name, neg, False)])
@@ -243,10 +298,14 @@ def check_proof(
     antt: str | Path | None = None,
     rattle: str | Path | None = None,
     require_formal: bool = False,
+    coverage: str | Path | None = None,
+    require_coverage: bool = False,
 ) -> TraceVerification:
     """Reconstruct evidence and compare a caller-selected expected outcome."""
     if require_formal and not (antt and rattle):
         raise ValueError("--require-formal needs --antt and --rattle")
+    if require_coverage and coverage is None:
+        raise ValueError("--require-coverage needs --coverage")
     root = Path(directory)
     if model is None:
         data = json.loads(_read(root, "manifest.json"), object_pairs_hook=unique_fields)
@@ -258,7 +317,7 @@ def check_proof(
             raise ValueError("expected a model name")
     with TemporaryDirectory() as folder:
         work = Path(folder)
-        report, calls, files = _derive_trace(Path(against), model, work)
+        report, calls, files = _derive_trace(Path(against), model, work, coverage)
         changed = _bound(root, work, files)
         if changed:
             return TraceVerification(

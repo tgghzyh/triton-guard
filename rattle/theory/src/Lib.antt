@@ -96,3 +96,109 @@ path_bound zero code _ = omega
 path_bound (suc n) code edges =
     next_code n (code n) (code (suc n))
         (path_bound n code (λ j h. edges j (omega))) (edges n (omega))
+
+-- For one page, before j and after j are the acting alias's membership
+-- bits on either side of transition j. Count both to avoid subtraction.
+pub memberships : ℕ → (ℕ → ℕ) → ℕ
+memberships zero bits = zero
+memberships (suc n) bits = memberships n bits + bits n
+
+balance_step : (initial current next lost gained old new : ℕ) →
+    Equal (current + lost) (initial + gained) →
+    Equal (current + new) (next + old) →
+    Equal (next + (lost + old)) (initial + (gained + new))
+balance_step initial current next lost gained old new chain step = omega
+
+-- Conservation across every finite prefix, including a last release to
+-- zero references and a subsequent allocation on the retired page.
+pub reference_balance : (n : ℕ) → (refs before after : ℕ → ℕ) →
+    ((j : ℕ) → j < n →
+        Equal (refs j + after j) (refs (suc j) + before j)) →
+    Equal (refs n + memberships n before) (refs zero + memberships n after)
+unfolding memberships
+reference_balance zero refs before after _ = λ i. refs zero + zero
+reference_balance (suc n) refs before after links =
+    balance_step (refs zero) (refs n) (refs (suc n))
+        (memberships n before) (memberships n after) (before n) (after n)
+        (reference_balance n refs before after (λ j h. links j (omega)))
+        (links n (omega))
+
+-- Generations cannot decrease on any transition, including reads,
+-- releases and both halves of a detach.
+advance_epoch : (a b c : ℕ) → a < b + 1 → b < c + 1 → a < c + 1
+advance_epoch a b c first last = omega
+
+epoch_chain : (n : ℕ) → (tag : ℕ → ℕ) →
+    ((j : ℕ) → j < n → tag j < tag (suc j) + 1) →
+    tag zero < tag n + 1
+epoch_chain zero tag _ = below_next (tag zero)
+epoch_chain (suc n) tag links =
+    advance_epoch (tag zero) (tag n) (tag (suc n))
+        (epoch_chain n tag (λ j h. links j (omega))) (links n (omega))
+
+freeze_step : (first prior next old new : ℕ) →
+    first < prior + 1 → prior < next + 1 →
+    (Equal first prior → Equal old 1) →
+    (Equal prior next → Equal old 1 → Equal new 1) →
+    Equal first next → Equal new 1
+freeze_step first prior next old new chain link frozen step same =
+    step (omega) (frozen (omega))
+
+-- Start immediately after a share. A last-holder release cannot make
+-- that generation writable again, even after arbitrary other events.
+pub frozen_generation : (n : ℕ) → (tag frozen : ℕ → ℕ) →
+    Equal (frozen zero) 1 →
+    ((j : ℕ) → j < n → tag j < tag (suc j) + 1) →
+    ((j : ℕ) → j < n → Equal (tag j) (tag (suc j)) →
+        Equal (frozen j) 1 → Equal (frozen (suc j)) 1) →
+    Equal (tag zero) (tag n) → Equal (frozen n) 1
+frozen_generation zero tag frozen shared _ _ _ = shared
+frozen_generation (suc n) tag frozen shared epochs flags same =
+    freeze_step (tag zero) (tag n) (tag (suc n)) (frozen n) (frozen (suc n))
+        (epoch_chain n tag (λ j h. epochs j (omega))) (epochs n (omega))
+        (frozen_generation n tag frozen shared
+            (λ j h. epochs j (omega)) (λ j h. flags j (omega)))
+        (flags n (omega)) same
+
+-- Speculative epoch numbers may skip values. For any starting round
+-- and any number of successful reuses the distance is at least the count.
+epoch_distance : (n initial prior next : ℕ) →
+    initial + n < prior + 1 → prior < next →
+    initial + suc n < next + 1
+epoch_distance n initial prior next chain step = omega
+
+pub strict_epochs : (n : ℕ) → (tag : ℕ → ℕ) →
+    ((j : ℕ) → j < n → tag j < tag (suc j)) →
+    tag zero + n < tag n + 1
+strict_epochs zero tag _ = omega
+strict_epochs (suc n) tag links =
+    epoch_distance n (tag zero) (tag n) (tag (suc n))
+        (strict_epochs n tag (λ j h. links j (omega))) (links n (omega))
+
+-- Follow the actual parent function backwards from the selected code.
+-- A gap, a sibling jump, or a different root breaks an edge premise.
+pub rewind : ℕ → (ℕ → ℕ) → ℕ → ℕ
+rewind zero parent end = end
+rewind (suc n) parent end = rewind n parent (parent end)
+
+pub accepted_root : (n : ℕ) → (code parent : ℕ → ℕ) →
+    Equal (code zero) zero →
+    ((j : ℕ) → j < n → Equal (parent (code (suc j))) (code j)) →
+    Equal (rewind n parent (code n)) zero
+unfolding rewind
+accepted_root zero code parent root _ = root
+accepted_root (suc n) code parent root links =
+    compose (rewind n parent (parent (code (suc n))))
+        (rewind n parent (code n)) zero
+        (λ i. rewind n parent (links n (omega) i))
+        (accepted_root n code parent root (λ j h. links j (omega)))
+
+-- One positive consume_record result for each successive cursor gives
+-- exactly n positions, including repeated rows of the same width.
+pub schedule_count : (n : ℕ) → (cursor : ℕ → ℕ) →
+    Equal (cursor zero) zero →
+    ((j : ℕ) → j < n → Equal (cursor (suc j)) (cursor j + 1)) →
+    Equal (cursor n) n
+schedule_count n cursor start links =
+    compose (cursor n) (cursor zero + n) n
+        (generation_chain n cursor links) (omega)

@@ -30,6 +30,7 @@ class TestObserveCow(unittest.TestCase):
                 result = checks[name]
                 self.assertTrue(result["ok"])
                 self.assertFalse(result["full_check"])
+                self.assertTrue(result["coverage_sha256"])
                 self.assertEqual(result["kind"], kind)
                 records = list(read_events(out / f"{name}.jsonl"))
                 copy = records[-1]
@@ -43,7 +44,10 @@ class TestObserveCow(unittest.TestCase):
 
             # A clean-trace gate must reject the injected short copy.
             short = out / "short"
-            self.assertFalse(check_proof(short, against=out / "short.jsonl").ok)
+            plan = EXAMPLE.with_name("plans") / "cow.jsonl"
+            wrong = check_proof(short, against=out / "short.jsonl", coverage=plan)
+            self.assertEqual(wrong.binding, "matched")
+            self.assertFalse(wrong.ok)
             self.assertEqual(
                 check_proof(short, against=out / "clean.jsonl").binding, "changed"
             )

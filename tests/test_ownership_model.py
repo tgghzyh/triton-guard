@@ -3,9 +3,11 @@
 import itertools
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
+from triton_guard import lifetime, ownership_model
+from triton_guard._ownership_binding import bind
 from triton_guard.lifetime import LifetimeTrace, check_lifetime
-from triton_guard.ownership_model import analyze
 from triton_guard.trace import read_events
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
@@ -31,17 +33,68 @@ def detach(request="r0", block=5, target=2, word=42):
     )
 
 
+def calls(result, name):
+    return [(args, answer) for cmd, args, answer in result["calls"] if cmd == name]
+
+
+def replay(events, ordered):
+    stream = iter(ordered)
+
+    def take(name, *values):
+        cmd, args, result = next(stream, (None, [], None))
+        if (cmd, args) != (name, list(values)):
+            raise ValueError(f"unexpected call, expected {name}{values}")
+        return result
+
+    bind(events, take)
+    if next(stream, None) is not None:
+        raise ValueError("unused calls")
+
+
+def analyze(events):
+    result = ownership_model.analyze(events)
+    if result["kind"] != "incomplete":
+        replay(events, result["calls"])
+    return result
+
+
 class TestOwnershipModel(unittest.TestCase):
     def test_examples_and_exact_copy_arguments(self):
         good = list(read_events(EXAMPLES / "ownership-model.jsonl"))
         bad = list(read_events(EXAMPLES / "ownership-model-fault.jsonl"))
         got = analyze(good)
         self.assertEqual(got["kind"], "ok")
-        self.assertTrue(all(value for _, _, value in got["calls"]))
+        for name, _, value in got["calls"]:
+            if name.startswith("owner_"):
+                self.assertIs(type(value), int)
+                self.assertLess(value, 2**32)
+            else:
+                self.assertIs(value, True)
         self.assertIn(("reference", [1, 1, 2, 1, 0], True), got["calls"])
         self.assertIn(("reusable", [0, 7, 8], True), got["calls"])
         self.assertIn(("writable", [8, 8, 1, 1, 0], True), got["calls"])
         self.assertIn("Equal (7 + 1) 8", got["goals"])
+        self.assertIn("Equal (2 + 0) (1 + 1)", got["goals"])
+        self.assertEqual(
+            calls(got, "owner_stamp"),
+            [([0, 0, 0, 1], 1), ([0, 0, 0, 7], 7), ([1, 0, 7, 8], 8)],
+        )
+        # Detach drops the source alias only after probing the destination.
+        # The final write observes a private generation and the read sees
+        # the previously shared source with just one remaining holder.
+        self.assertEqual(
+            calls(got, "owner_refs"),
+            [
+                ([0, 1, 1, 0, 0, 0], 1),
+                ([0, 7, 7, 0, 0, 0], 1),
+                ([2, 7, 7, 1, 1, 0], 0),
+                ([1, 1, 1, 1, 0, 0], 2),
+                ([2, 1, 1, 2, 1, 1], 1),
+                ([0, 8, 8, 0, 0, 0], 1),
+                ([4, 8, 8, 1, 1, 0], 1),
+                ([3, 1, 1, 1, 1, 1], 1),
+            ],
+        )
         got = analyze(bad)
         self.assertEqual((got["kind"], got["step"]), ("copy_mismatch", 2))
         self.assertEqual(got["calls"][-1], ("cow", [5, 2, 42, 42, 0], False))
@@ -93,7 +146,11 @@ class TestOwnershipModel(unittest.TestCase):
                                 int(shared),
                             ]
                             self.assertEqual(
-                                got["calls"][-1], ("writable", args, kind == "ok")
+                                calls(got, "writable"), [(args, kind == "ok")]
+                            )
+                            self.assertEqual(
+                                calls(got, "owner_refs")[-1],
+                                ([4, *args], 1 if kind == "ok" else 2**32),
                             )
 
     def test_reference_changes(self):
@@ -109,7 +166,12 @@ class TestOwnershipModel(unittest.TestCase):
             got = analyze([event("alloc"), event(op, request)])
             self.assertEqual(got["kind"], kind)
             args = [1, 1, 1, int(request == "r0"), int(op == "share")]
-            self.assertEqual(got["calls"], [("reference", args, kind == "ok")])
+            self.assertEqual(calls(got, "reference"), [(args, kind == "ok")])
+            index, expected = {"share": (1, 2), "read": (3, 1), "release": (2, 0)}[op]
+            self.assertEqual(
+                calls(got, "owner_refs")[-1],
+                ([index, *args[:4], 0], expected if kind == "ok" else 2**32),
+            )
 
     def test_reuse_cannot_wrap_or_skip(self):
         for previous, proposed, kind in (
@@ -128,9 +190,142 @@ class TestOwnershipModel(unittest.TestCase):
             self.assertEqual(result["kind"], kind)
             if kind != "incomplete":
                 self.assertEqual(
-                    result["calls"][-1],
-                    ("reusable", [0, previous, proposed], kind == "ok"),
+                    calls(result, "reusable"), [([0, previous, proposed], kind == "ok")]
                 )
+                self.assertEqual(
+                    calls(result, "owner_stamp")[-1],
+                    ([1, 0, previous, proposed], proposed if kind == "ok" else 2**32),
+                )
+
+    def test_sticky_freeze_and_reset_on_reallocation(self):
+        events = [
+            event("alloc", "r01", generation=0),
+            event("share", "r1", generation=0),
+            event("release", "r01", generation=0),
+            event("release", "r1", generation=0),
+            event("alloc", "r1", generation=1),
+            event("write", "r1", generation=1),
+        ]
+        got = analyze(events)
+        self.assertEqual(got["kind"], "ok")
+        self.assertEqual(
+            calls(got, "owner_frozen"),
+            [
+                ([0, 0], 0),
+                ([1, 0], 1),
+                ([2, 1], 1),
+                ([2, 1], 1),
+                ([0, 1], 0),
+                ([4, 0], 0),
+            ],
+        )
+        self.assertEqual(
+            calls(got, "owner_member"),
+            [
+                ([0, 0, 0, 0], 1),
+                ([1, 1, 1, 0], 1),
+                ([2, 0, 0, 1], 0),
+                ([2, 1, 1, 1], 0),
+                ([0, 1, 1, 0], 1),
+                ([4, 1, 1, 1], 1),
+            ],
+        )
+        # Distinct alias spellings stay distinct across a generation reset.
+        stale = analyze([*events, event("read", "r01")])
+        self.assertEqual(stale["kind"], "not_holder")
+        self.assertEqual(calls(stale, "owner_refs")[-1], ([3, 1, 1, 1, 0, 0], 2**32))
+
+    def test_detach_clears_retired_target_freeze_only(self):
+        events = [
+            event("alloc", block=2, generation=0),
+            event("share", "r1", block=2, generation=0),
+            event("release", block=2, generation=0),
+            event("release", "r1", block=2, generation=0),
+            event("alloc"),
+            event("share", "r1"),
+            detach("r1"),
+            event("write", "r1", block=2),
+            event("write"),
+        ]
+        got = analyze(events)
+        self.assertEqual(got["kind"], "shared_write")
+        self.assertEqual(calls(got, "owner_stamp")[-1], ([1, 0, 0, 1], 1))
+        self.assertEqual(
+            calls(got, "owner_member")[-3:],
+            [([2, 1, 1, 1], 0), ([0, 1, 1, 0], 1), ([4, 1, 1, 1], 1)],
+        )
+        self.assertEqual(
+            calls(got, "owner_refs")[-2:],
+            [([4, 1, 1, 1, 1, 0], 1), ([4, 1, 1, 1, 1, 1], 2**32)],
+        )
+
+    def test_whole_trace_does_not_enumerate_alias_pairs(self):
+        requests = [f"r{i}" for i in range(1, 513)]
+        events = [event("alloc")]
+        events.extend(event("share", alias) for alias in requests)
+        events.extend(event("release", alias) for alias in reversed(requests))
+        events.append(event("read"))
+        got = analyze(events)
+        self.assertEqual(got["kind"], "ok")
+        self.assertEqual(len(calls(got, "owner_member")), len(events))
+        self.assertEqual(calls(got, "owner_refs")[-1], ([3, 1, 1, 1, 1, 1], 1))
+
+    def test_lifetime_updates_independently_cross_checked(self):
+        # Corrupt only the diagnostic implementation, keeping its verdict.
+        def corrupt(pages, record, step):
+            failure = lifetime._advance(pages, record, step)
+            if record["op"] == "release":
+                pages[5].readonly = False
+            return failure
+
+        with patch("triton_guard.ownership_model._advance", side_effect=corrupt):
+            with self.assertRaisesRegex(ValueError, "transition disagrees"):
+                analyze([event("alloc"), event("share", "r1"), event("release")])
+
+    def test_binding_consumes_each_alias_and_snapshot_in_order(self):
+        events = [event("alloc"), event("share", "r1"), detach("r1"), detach(target=3)]
+        ordered = analyze(events)["calls"]
+        # The second detach must compare the previous snapshot even when
+        # it produces an identical call. A set of commands loses this fact.
+        self.assertEqual(ordered[-1], ordered[-2])
+        for i in range(len(ordered)):
+            with self.subTest(drop=i), self.assertRaises(ValueError):
+                replay(events, ordered[:i] + ordered[i + 1 :])
+        changed = [*events[:-1], detach(target=3, word=73)]
+        with self.assertRaisesRegex(ValueError, "expected cow"):
+            replay(changed, ordered)
+        with self.assertRaisesRegex(ValueError, "expected owner_member"):
+            replay([*events[:2], detach(), *events[3:]], ordered)
+
+    def test_binding_threads_previous_scalar_returns(self):
+        events = [
+            event("alloc"),
+            event("share", "r1"),
+            event("release", "r1"),
+            event("read"),
+        ]
+        ordered = analyze(events)["calls"]
+        for target, changed, error in (
+            ("owner_stamp", 2, "allocation tag"),
+            ("owner_refs", 2, "reference conservation"),
+            ("owner_member", 0, "reference conservation"),
+            ("owner_frozen", 1, "expected owner_refs"),
+        ):
+            i = next(i for i, call in enumerate(ordered) if call[0] == target)
+            cmd, args, _ = ordered[i]
+            forged = ordered.copy()
+            forged[i] = (cmd, args, changed)
+            with self.subTest(command=cmd), self.assertRaisesRegex(ValueError, error):
+                replay(events, forged)
+
+        # Even a coordinated change preserving local conservation must
+        # match the inputs of the next operation on this page.
+        forged = [
+            (cmd, args, 0 if cmd in ("owner_refs", "owner_member") else output)
+            for cmd, args, output in ordered[:4]
+        ]
+        with self.assertRaisesRegex(ValueError, "expected owner_refs"):
+            replay(events, [*forged, *ordered[4:]])
 
     def test_dirty_source_and_copy_word_positions(self):
         for bits in itertools.product((0, 1), repeat=6):

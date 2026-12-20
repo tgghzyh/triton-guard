@@ -50,6 +50,49 @@ requested policy. Inspect `kind`, `step` and `detail` for the diagnosis.
 A skipped tool is `not_run`. A Python-only success leaves `full_check`
 false.
 
+## Check an independent schedule
+
+A recorder that reports just one word of a two-word copy can hide the
+missing word if it also reports the wrong length. Preserve **a second
+source of expectations**. This can be a scheduler log or a test plan
+written before launching the workload. Supply the same independent plan
+at export and verification. This example uses a captured CUDA fault.
+
+```sh
+trace=docs/results/cuda-history/cow-short.jsonl
+plan=examples/plans/cow.jsonl
+triton-guard prove "$trace" --model ownership --coverage "$plan" --out observed
+triton-guard check-proof observed --against "$trace" --model ownership \
+  --coverage "$plan" --require-coverage --expect copy_mismatch --json
+```
+
+Use JSON Lines with exactly one object per scheduled event in order.
+Use the same aliases as in the recording. Preserve integer types.
+
+| Plan | Required fields | Observations excluded from the plan |
+| --- | --- | --- |
+| [Prefix](../examples/plans/prefix-clean.jsonl) | `step`, `requests`, `lengths`, `prefix_lengths`, `block_size`, `num_blocks` | Physical pages, slot mapping and trace version |
+| [Ownership](../examples/plans/cow.jsonl) | All event metadata including both tickets and the expected `words` for every detach | `before`, `retained`, `copied` |
+| [Speculation](../examples/plans/sglang.jsonl) | All event metadata including parents, capacity, accepted nodes and scheduled copies | Copy `slot` and `source_generation` |
+
+Python compares the schedule field by field across the file, including
+the tail after a failure. The `consume_record` contract checks the cursor,
+step and width of each planned event. Width counts scheduled writes,
+snapshot words, draft nodes, accepted nodes or a single copy. A zero-width
+release still consumes one event. The terminal cursor must equal the
+number of planned events.
+
+Use `--require-coverage` in CI to reject a missing plan. A proof generated
+with a plan will not match a reconstruction without it. A null
+`coverage_sha256` means no external schedule was checked. `full_check`
+tracks the formal tools separately. Add `--antt "$ANTT_BIN" --rattle
+"$RATTLE_BIN" --require-formal` to enforce both tools as well.
+
+The plan and trace must be different files. A plan copied or derived
+from an incomplete trace cannot establish that trace's completeness.
+A matching plan does not authenticate the hardware or detect unobserved
+stores between snapshots.
+
 ## Build and check the tools
 
 The proof toolchain is a research preview. Use a trusted x86-64 Linux
@@ -90,13 +133,18 @@ triton-guard check-proof proof --against copy.jsonl --model ownership \
 2. The [general AnTT theorems](../rattle/theory/src/Lib.antt) include
    induction over a sequence. Equal adjacent page IDs preserve the
    endpoint slot at a fixed capacity and offset. Unit generation advances
-   imply an exact total increase. Strictly increasing node codes bound
-   the number of accepted edges. Supplying all the links remains the
-   extractor's responsibility.
-3. Python validates and interprets a recording, extracts those decisions
-   and emits concrete arithmetic claims. AnTT checks them. The compiled
-   Rattle driver replays each distinct decision plus positive and
-   negative controls. Both pass and fault cases can have valid proofs.
+   imply an exact total increase. A speculative generation can skip
+   values. After n strictly increasing changes its distance from the
+   first tag is at least n. With a fixed parent map and the supplied
+   links, traversing n accepted edges backwards reaches the root.
+3. Python extracts ordered calls. Separate [consumers](../src/triton_guard/_binding.py)
+   reconstruct the expected arguments directly from raw events and earlier
+   return values. The stream must end at the correct step with the same
+   clean or failed outcome. Every prefix write also gets a physical-slot
+   comparison using the logical position and page table. AnTT checks the
+   generated arithmetic. The Rattle driver must reproduce every predicted
+   result in order, plus controls for each command. Both pass and fault
+   cases can have valid proofs.
 
 The proof does not cover the Python extractor, completeness of device
 observations, compiler and runtime, actual GPU stores or generated tokens.
@@ -116,8 +164,10 @@ a recording's origin.
 
 The verifier reconstructs each required file in a new temporary directory
 from the original trace. It compares the submitted bytes and invokes
-trusted tools only on the reconstruction. Repeated calls and claims are
-deduplicated per recording. The current limits are 16 MiB per recording,
+trusted tools only on the reconstruction. Manifest schema 2 retains each
+call occurrence. The ordered `claim_order` indices refer to the shared
+AnTT facts in order of first appearance. Re-export earlier development
+certificates from the original recording. Limits are 16 MiB per file,
 65,536 raw and 8,192 distinct calls or claims, and 128 claims per AnTT
 project. Split larger recordings only at complete boundaries that retain
 every prerequisite. Never omit an intervening event to fit a limit.

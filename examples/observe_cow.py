@@ -46,6 +46,9 @@ def run(out: Path, *, device="cpu", antt=None, rattle=None):
     if (antt is None) != (rattle is None):
         raise ValueError("supply both --antt and --rattle for formal checks")
     out.mkdir(mode=0o700)
+    # The planned extent is independent of both the measured tensors and
+    # the count passed to copy_. Reuse the same plan for both runs.
+    plan = Path(__file__).with_name("plans") / "cow.jsonl"
     cases = {}
     for name, expected in (("clean", "ok"), ("short", "copy_mismatch")):
         events = observe(device, short=name == "short")
@@ -54,7 +57,7 @@ def run(out: Path, *, device="cpu", antt=None, rattle=None):
             for event in events:
                 print(json.dumps(event), file=stream)
         proof = out / name
-        report = prove_trace(trace, proof, model="ownership")
+        report = prove_trace(trace, proof, model="ownership", coverage=plan)
         checked = check_proof(
             proof,
             against=trace,
@@ -63,6 +66,8 @@ def run(out: Path, *, device="cpu", antt=None, rattle=None):
             antt=antt,
             rattle=rattle,
             require_formal=antt is not None,
+            coverage=plan,
+            require_coverage=True,
         )
         if report != checked.report or not checked.ok:
             raise RuntimeError(str(checked))

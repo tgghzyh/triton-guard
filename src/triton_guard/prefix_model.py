@@ -95,12 +95,33 @@ class _Proof:
         if max(len(self.calls), len(self.goals)) > 65536:
             raise ValueError("too many prefix obligations for one proof")
 
+    def _earliest(
+        self, resume_step: int, prior: _Span | None, candidate: _Span
+    ) -> _Span:
+        # (resume_step, 0) is a strict upper bound even on the first hit.
+        step, index = (resume_step, 0) if prior is None else (prior.step, prior.index)
+        earlier = (candidate.step, candidate.index) < (step, index)
+        self.calls.append(
+            ("earlier", [step, index, candidate.step, candidate.index], earlier)
+        )
+        if step == candidate.step:
+            self.goals.append(f"Equal {step} {candidate.step}")
+            a, b = candidate.index, index
+        else:
+            a, b = candidate.step, step
+        self.goals.append(f"{a} < {b}" if earlier else f"{b} < {a} + 1")
+        return candidate if earlier or prior is None else prior
+
     def _overlaps(
-        self, old: _Row, new: _Row, page: int, cached: int
+        self,
+        old: _Row,
+        new: _Row,
+        page: int,
+        cached: int,
+        count: int,
+        earliest: _Span | None,
     ) -> tuple[int, _Span | None]:
         writes = self.writes.get(page, [])
-        count = 0
-        earliest = None
         # The current batch is indexed only after all its resumes are checked.
         begin = bisect_right(writes, old.step, key=attrgetter("step"))
         for i in range(begin, len(writes)):
@@ -124,6 +145,12 @@ class _Proof:
             ]
             self.calls.append(("conflict", args, hit))
             self.calls.append(("slot", [page, self.size, span.start], span.slot))
+            prior = count
+            end = min(span.stop, cached)
+            count += max(0, end - span.start)
+            if count >= 1 << 32:
+                raise ValueError("prefix transition counts exceed u32")
+            self.calls.append(("hits", [prior, span.start, span.stop, cached], count))
             self.goals.extend(
                 [
                     f"{old.step} < {span.step}",
@@ -134,16 +161,57 @@ class _Proof:
                     f"{span.start} < {cached}"
                     if hit
                     else f"{cached} < {span.start} + 1",
+                    f"Equal ({prior} + {end}) ({count} + {span.start})"
+                    if hit
+                    else f"Equal {prior} {count}",
                 ]
             )
             if hit:
-                end = min(span.stop, cached)
-                count += end - span.start
-                self.goals.append(f"Equal ({span.start} + {end - span.start}) {end}")
-                if earliest is None:
-                    earliest = span
+                self.goals.append(
+                    f"{span.stop} < {cached} + 1"
+                    if span.stop <= cached
+                    else f"{cached} < {span.stop}"
+                )
+                earliest = self._earliest(new.step, earliest, span)
             self._bound()
         return count, earliest
+
+    def _mapping(
+        self, old: _Row, new: _Row, logical: int, page: int, prior: int
+    ) -> tuple[int | None, int, int]:
+        """Check the old extent and add one changed or missing entry at most."""
+        base = logical * self.size
+        cached = min(self.size, old.length - base)
+        self.calls.append(("extent", [old.length, base, self.size], cached))
+        self.goals.extend(
+            [
+                f"Equal ({logical} * {self.size}) {base}",
+                f"0 < {cached}",
+                f"{cached} < {self.size} + 1",
+                f"{base} + {cached} < {old.length} + 1",
+                f"Equal ({base} + {cached}) {old.length}"
+                if cached < self.size
+                else f"Equal {cached} {self.size}",
+            ]
+        )
+        present = logical < len(new.pages)
+        current = new.pages[logical] if present else None
+        changed = prior + int(page != current)
+        self.calls.append(
+            ("remaps", [prior, page, current or 0, int(present)], changed)
+        )
+        self.goals.extend(
+            [
+                f"{logical} < {len(new.pages)}"
+                if present
+                else f"{len(new.pages)} < {logical} + 1",
+                f"Equal ({prior} + 1) {changed}"
+                if changed != prior
+                else f"Equal {prior} {changed}",
+            ]
+        )
+        self._bound()
+        return current, cached, changed
 
     def resume(self, old: _Row, new: _Row) -> ContinuityCheck | None:
         """Compare retained pages, then search indexed writes by slot and time."""
@@ -163,12 +231,10 @@ class _Proof:
         remap = None
         seen: set[int] = set()
         for logical, page in enumerate(old.pages):
-            if logical >= len(new.pages):
+            current, cached, changed = self._mapping(old, new, logical, page, changed)
+            if current is None:
                 # Shortened tables are possible only with a prefix-length error.
-                changed += 1
                 continue
-            current = new.pages[logical]
-            cached = min(self.size, old.length - logical * self.size)
             last = cached - 1
             self.calls.append(
                 ("page", [page, current, self.size, last], page == current)
@@ -182,7 +248,6 @@ class _Proof:
                 )
                 if remap is None:
                     remap = (logical, page, current)
-                changed += 1
                 continue
             self.goals.append(
                 f"Equal ({current} * {self.size} + {last}) {page * self.size + last}"
@@ -192,12 +257,7 @@ class _Proof:
             if page in seen:
                 continue
             seen.add(page)
-            overlap, span = self._overlaps(old, new, page, cached)
-            hits += overlap
-            if span is not None and (
-                first is None or (span.step, span.index) < (first.step, first.index)
-            ):
-                first = span
+            hits, first = self._overlaps(old, new, page, cached, hits, first)
         valid = old.length == new.prefix and changed == hits == 0
         if max(changed, hits) >= 1 << 32:
             raise ValueError("prefix transition counts exceed u32")

@@ -4,6 +4,7 @@ import unittest
 from itertools import permutations
 from pathlib import Path
 
+from triton_guard._binding import bind_calls
 from triton_guard.prefix_model import analyze
 from triton_guard.trace import read_events
 
@@ -38,7 +39,33 @@ def commands(result, command):
     ]
 
 
+def audit(events, calls):
+    bind_calls(
+        "prefix", events, [(name, tuple(args), value) for name, args, value in calls]
+    )
+
+
 class TestPrefixModel(unittest.TestCase):
+    def test_replay_links_earlier_results_to_later_inputs(self):
+        events = [
+            batch(0, ("r0", 0, 6, [1, 2])),
+            batch(1, ("r1", 2, 6, [1, 2])),
+            batch(2, ("r0", 6, 6, [1, 2])),
+        ]
+        calls = analyze(events)["calls"]
+        audit(events, calls)
+        for name in ("extent", "remaps", "page", "conflict", "slot", "hits", "earlier"):
+            with self.subTest(name=name):
+                changed = calls.copy()
+                i = next(i for i, call in enumerate(calls) if call[0] == name)
+                _, args, value = calls[i]
+                changed[i] = name, args, not value if type(value) is bool else value + 1
+                with self.assertRaisesRegex(ValueError, "prefix|Rattle"):
+                    audit(events, changed)
+        for invalid in (calls[1:], calls[::-1], calls + calls[-1:]):
+            with self.assertRaisesRegex(ValueError, "Rattle"):
+                audit(events, invalid)
+
     def test_first_hit_inside_partial_page_across_pause(self):
         for name, kind, hit in (
             ("prefix-model", "ok", 0),
@@ -59,6 +86,10 @@ class TestPrefixModel(unittest.TestCase):
                     [([4, 2 - hit, 3, 2, 1, 1, 1, 0, 1, 1, 2, 4], bool(hit))],
                 )
                 self.assertEqual(commands(result, "slot"), [([1, 4, 2 - hit], 6 - hit)])
+                self.assertEqual(commands(result, "hits"), [([0, 2 - hit, 3, 2], hit)])
+                self.assertEqual(
+                    commands(result, "earlier"), [([4, 0, 2, 0], True)] if hit else []
+                )
                 self.assertIn("Equal (6 + 3) 9", result["goals"])
                 self.assertIn(f"Equal (1 * 4 + {2 - hit}) {6 - hit}", result["goals"])
 
@@ -71,7 +102,36 @@ class TestPrefixModel(unittest.TestCase):
         self.assertEqual(result["step"], 4)
         self.assertIn("slot 5", result["detail"])
         self.assertIn("r1 at step 2", result["detail"])
+        self.assertEqual(
+            commands(result, "hits"), [([0, 0, 4, 4], 4), ([4, 1, 3, 2], 5)]
+        )
+        self.assertEqual(
+            commands(result, "earlier"), [([4, 0, 3, 0], True), ([3, 0, 2, 0], True)]
+        )
+        self.assertIn("Equal (4 + 2) (5 + 1)", result["goals"])
         self.assertEqual(commands(result, "transition")[-1][0][-1], 5)
+
+    def test_repeated_writes_count_each_hit_but_keep_first_witness(self):
+        last = 2**32 - 1
+        events = [
+            batch(last - 4, ("r0", 0, 2, [2])),
+            batch(last - 3, ("r1", 1, 3, [2])),
+            batch(last - 2, ("r2", 2, 4, [2])),
+            batch(last - 1, ("r3", 0, 4, [2])),
+            batch(last, ("r0", 2, 3, [2])),
+        ]
+        result = analyze(events)
+        self.assertEqual(result["kind"], "prefix_overwrite")
+        self.assertIn("slot 9", result["detail"])
+        self.assertEqual(
+            commands(result, "hits"),
+            [([0, 1, 3, 2], 1), ([1, 2, 4, 2], 1), ([1, 0, 4, 2], 3)],
+        )
+        self.assertEqual(
+            commands(result, "earlier"),
+            [([last, 0, last - 3, 0], True), ([last - 3, 0, last - 1, 0], False)],
+        )
+        self.assertEqual(commands(result, "transition")[0][0][-1], 3)
 
     def test_within_a_step_use_recorded_slot_order(self):
         for rows in [
@@ -84,10 +144,32 @@ class TestPrefixModel(unittest.TestCase):
                 batch(11, ("r0", 6, 7, [3, 1])),
             ]
             result = analyze(events)
+            audit(events, result["calls"])
             self.assertEqual(result["kind"], "prefix_overwrite")
             self.assertIn("slot 4", result["detail"])
             self.assertIn("r2 at step 10", result["detail"])
             self.assertEqual(commands(result, "transition")[-1][0][-1], 3)
+            first = 4 if len(rows) == 1 else 1
+            self.assertEqual(
+                commands(result, "earlier"),
+                [([11, 0, 10, first], True), ([10, first, 10, 0], True)],
+            )
+
+    def test_missing_mapping_is_distinct_from_physical_page_zero(self):
+        result = analyze(
+            [
+                batch(0, ("r0", 0, 10, [1, 0, 2])),
+                batch(1, ("r0", 1, 2, [5])),
+            ]
+        )
+        self.assertEqual(result["kind"], "prefix_length")
+        self.assertEqual(
+            commands(result, "remaps"),
+            [([0, 1, 5, 1], 1), ([1, 0, 0, 0], 2), ([2, 2, 0, 0], 3)],
+        )
+        self.assertEqual(
+            commands(result, "transition"), [([0, 1, 10, 1, 2, 3, 0], False)]
+        )
 
     def test_remap_and_truncation_precede_overlap(self):
         events = sample("prefix-model-bad")
@@ -102,6 +184,7 @@ class TestPrefixModel(unittest.TestCase):
             table = [3] if start < 4 else [3, 1]
             events[-1] = batch(4, ("r0", start, start + 1, table))
             result = analyze(events)
+            audit(events, result["calls"])
             self.assertEqual(result["kind"], "prefix_length")
             self.assertFalse(commands(result, "transition")[-1][1])
 
@@ -125,7 +208,11 @@ class TestPrefixModel(unittest.TestCase):
         ]
         result = analyze(events)
         self.assertEqual(result["kind"], "ok")
-        self.assertEqual(len(result["calls"]), 3)
+        self.assertEqual(len(result["calls"]), 7)
+        self.assertEqual(
+            commands(result, "extent"),
+            [([2 * size - 2, 0, size], size), ([2 * size - 2, size, size], size - 2)],
+        )
         self.assertEqual(commands(result, "page")[1], ([4, 4, size, size - 3], True))
         events[-1]["step"] = 2**32
         events[0]["step"] = 2**32 - 1
@@ -174,7 +261,9 @@ class TestPrefixModel(unittest.TestCase):
             for capture in range(10):
                 path = ROOT / f"docs/results/vllm-{name}/capture-{capture}.jsonl"
                 with self.subTest(capture=path.name, workload=name):
-                    result = analyze(list(read_events(path)))
+                    events = list(read_events(path))
+                    result = analyze(events)
+                    audit(events, result["calls"])
                     self.assertEqual(result["kind"], "ok")
                     self.assertEqual(len(commands(result, "transition")), resumes)
 
@@ -206,8 +295,23 @@ class TestPrefixModel(unittest.TestCase):
                                 else "ok"
                             )
                             counts[kind] += 1
-                            result = analyze([old, writer, resumed])
+                            events = [old, writer, resumed]
+                            result = analyze(events)
+                            audit(events, result["calls"])
                             self.assertEqual(result["kind"], kind)
+                            retained = {
+                                x
+                                for x, y in zip(
+                                    old["slot_mapping"], mapped, strict=True
+                                )
+                                if x == y
+                            }
+                            hits = sum(x in retained for x in writer["slot_mapping"])
+                            remaps = sum(x != y for x, y in enumerate(now))
+                            self.assertEqual(
+                                commands(result, "transition")[0][0][-2:],
+                                [remaps, hits],
+                            )
                             if kind == "prefix_overwrite":
                                 self.assertIn(f"slot {writes[0]}", result["detail"])
                                 self.assertEqual(

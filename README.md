@@ -8,7 +8,7 @@ the decisions with Rattle functions whose contracts are checked separately.
 
 [中文](README.zh-CN.md) · [Quick start](#quick-start) · [Formal checks](docs/trace-proofs.md) · [Architecture](docs/architecture.md) · [Experiments](docs/evidence.md) · [CI](docs/ci.md) · [Changes](CHANGELOG.md)
 
-[Verification record](docs/results/verification-2.md) · **19 Rattle contracts** · **16 faulty implementations rejected** · **20 A10 recordings replayed**
+[Verification record](docs/results/verification-2.md) · **34 Rattle contracts** · **12 GPUs** · **20 vLLM generation traces replayed**
 
 ## Quick start
 
@@ -35,6 +35,24 @@ triton-guard check-proof broken --against short.jsonl --expect copy_mismatch
 
 Omit `--expect copy_mismatch` to require a clean trace. The same check then
 exits 1. Use fresh output paths for each export.
+
+### Catch missing observations
+
+If a copy reports one word and snapshots only that word, a lost second
+word is invisible. Use the scheduler's intended width as a separate
+input. Try this with a [real CUDA copy](docs/results/cuda-history/cow-short.jsonl)
+and a [two-word plan](examples/plans/cow.jsonl).
+
+```sh
+trace=docs/results/cuda-history/cow-short.jsonl
+triton-guard prove "$trace" --model ownership --coverage examples/plans/cow.jsonl --out observed
+triton-guard check-proof observed --model ownership --against "$trace" \
+  --coverage examples/plans/cow.jsonl --require-coverage --expect copy_mismatch
+```
+
+The fault is at word 1 on block 2. A truncated recording cannot satisfy
+the same plan. [Collect your own data](docs/trace-proofs.md#check-an-independent-schedule)
+or run a [vLLM write and full readback](docs/prefix-model.md) on CUDA.
 
 ### Require formal verification
 

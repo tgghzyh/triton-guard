@@ -25,14 +25,30 @@ CASES = (
     ("speculation", "rollback", "stale_source"),
 )
 
+CUDA_CASES = (
+    ("ownership", "cow-clean", "ok", "cow"),
+    ("ownership", "cow-short", "copy_mismatch", "cow"),
+    ("prefix", "vllm-clean", "ok", "prefix-clean"),
+    ("prefix", "vllm-negative", "prefix_overwrite", "prefix-negative"),
+    ("speculation", "sglang-source-7", "stale_source", "sglang"),
+    ("speculation", "sglang-source-8", "ok", "sglang"),
+)
+
 
 def examples(all_captures):
     for model, label, kind in CASES:
-        yield model, ROOT / "examples" / (label + ".jsonl"), kind
+        yield model, ROOT / "examples" / (label + ".jsonl"), kind, None
+    for model, label, kind, plan in CUDA_CASES:
+        yield (
+            model,
+            ROOT / "docs/results/cuda-history" / (label + ".jsonl"),
+            kind,
+            ROOT / "examples/plans" / (plan + ".jsonl"),
+        )
     for workload in ("short", "boundary"):
         directory = ROOT / "docs/results" / ("vllm-" + workload)
         for i in range(10 if all_captures else 1):
-            yield "prefix", directory / f"capture-{i}.jsonl", "ok"
+            yield "prefix", directory / f"capture-{i}.jsonl", "ok", None
 
 
 def check(all_captures, require_formal):
@@ -40,10 +56,10 @@ def check(all_captures, require_formal):
     rattle = os.getenv("RATTLE_BIN")
     if not antt or (require_formal and not rattle):
         raise SystemExit("set ANTT_BIN and, for full verification, RATTLE_BIN")
-    for model, recording, expected in examples(all_captures):
+    for model, recording, expected, plan in examples(all_captures):
         with TemporaryDirectory() as tmp:
             proof = Path(tmp) / "proof"
-            generated = prove_trace(recording, proof, model=model)
+            generated = prove_trace(recording, proof, model=model, coverage=plan)
             if generated.kind != expected:
                 raise RuntimeError(f"{recording} expected {expected}, got {generated}")
             result = check_proof(
@@ -54,11 +70,14 @@ def check(all_captures, require_formal):
                 antt=antt,
                 rattle=rattle,
                 require_formal=require_formal,
+                coverage=plan,
+                require_coverage=plan is not None,
             )
             if (
                 not result.ok
                 or result.antt != "passed"
                 or result.full_check != bool(rattle)
+                or bool(generated.coverage_sha256) != (plan is not None)
             ):
                 raise RuntimeError(f"{recording} failed verification: {result}")
             print(

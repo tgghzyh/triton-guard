@@ -22,7 +22,7 @@ A kernel that uses the live width as its pitch starts it at element 2.
 Both addresses fit in memory, so a bounds check alone misses the error.
 
 This small [Rattle](https://github.com/anthropics/rattle) library states
-nineteen contracts for address arithmetic, page history and snapshot selection.
+34 contracts for address arithmetic, page history and snapshot selection.
 Layout offsets count **elements**.
 Rows start at zero, the innermost stride is one and dimensions are `u32`.
 Here `stride` is the physical distance between row starts and `pitch` is
@@ -42,7 +42,8 @@ the distance the kernel uses.
 | `generation_matches` | A producer generation and a current generation supplied by the caller | Accepts exactly the current generation. |
 | `copy_matches` | The final accepted node is known and below capacity | Accepts a copy exactly when both its physical slot and producer generation match. |
 
-The trace models add eight decisions. Each uses unsigned 32-bit inputs.
+The trace models add 23 functions. Most arguments are unsigned 32-bit
+values. Observed physical slots can span the entire unsigned 64-bit range.
 An equal generation identifies one allocation in a pool. A write requires
 an exclusive, writable page. For a detach, supply the entire observed
 copy range. Parent codes use zero for the pre-draft state.
@@ -57,11 +58,29 @@ copy range. Parent codes use zero for the pre-draft state.
 | `round_action` | Actor, tag and phase agree with the requested action. Phase is at most 2 and action is 0 or 1. |
 | `accepted_edge` | Within a nonempty draft, the child is live and its encoded parent precedes it and matches the last accepted code. |
 | `resolution_complete` | A nonempty accepted path requires one copy. Empty acceptance requires zero copies. |
+| `owner_stamp` | A free page starts at its first observed tag or advances by exactly one. Reject a wrapped tag. |
+| `owner_refs` | Compute the exact count after allocation, share, drop, read or exclusive write. The rejection value for this function and `owner_stamp` is 2³². |
+| `owner_member` | Update the acting alias, preserve other members within the generation and clear old aliases on allocation. |
+| `owner_frozen` | Sharing sets the read-only bit. Only allocation resets it. |
+| `strictly_newer` | A speculative row may skip epochs but cannot repeat or decrease its tag. |
+| `extend_path` | Return child + 1 on a valid edge from the previous code, zero on failure. |
+| `advance_round` | Resolve into closed or awaiting copy. Only a pending nonempty selection may copy. |
+| `selected_slot` | Decode a nonzero terminal code into its exact physical address. |
+| `slot_in_draft` | Classify a 64-bit address against the live part of a row. |
+| `commit_copy` | Close only a pending copy with a live terminal code, matching actor, generation, source and exact address. |
+| `prefix_extent` | Return the protected width of a full or partial historical page. |
+| `prefix_remap_total` | Count a changed or missing mapping exactly once. |
+| `prefix_hit_total` | Add the length of the write interval intersecting the retained region. |
+| `prefix_earlier` | Compare two writes by step, then by recorded slot index. |
+| `consume_record` | Advance by one only within the planned event count and at the expected position, step and width. |
 
-The [sequence lemmas](theory/src/Lib.antt) give inductive consequences
-of adjacent page, generation and node comparisons. The
-[model guide](../docs/trace-proofs.md) describes how these facts relate
-to a recorded history.
+The [sequence lemmas](theory/src/Lib.antt) connect adjacent transitions.
+`reference_balance` counts gains and losses over a finite history.
+`frozen_generation` preserves a shared page's read-only flag within its epoch.
+`strict_epochs` allows skipped speculative tags. `accepted_root` follows the
+supplied parent function backwards from the terminal code. Their premises
+are explicit. The [model guide](../docs/trace-proofs.md) describes how the
+recording supplies the inputs and which checks still rely on Python.
 
 The row-1 witness is useful because row 0 starts at zero for any pitch.
 When only one row is live, changing the pitch alone cannot move an access.
@@ -102,9 +121,9 @@ bash rattle/theory/check.sh ../anthropics-rattle/antt/target/release/antt
 ```
 
 The script runs `antt check --no-cache rattle/theory/src` and then checks
-four separate copies containing false claims. These treat equal row-zero
-offsets as equal pitches, count touching intervals as overlapping, equate
-slots on pages 2 and 5, or accept an older generation. Each check must
+eleven separate copies containing false claims. Examples include a
+touching interval treated as an overlap, a stale generation treated as
+current and a sibling treated as the accepted parent. Each check must
 reject the specific claim. The project needs only AnTT's
 native natural-number extension. No Rattle bootstrap, GPU or additional
 mathematical library is required.
@@ -154,7 +173,7 @@ bash rattle/check.sh ../anthropics-rattle
 
 For later runs only the last command is needed. The script copies the
 library into a temporary package in the writable Rattle checkout. It
-builds the library with proofs enabled and checks sixteen independent
+builds the library with proofs enabled and checks 34 independent
 changes. For example, relaxing the strict step comparison allows a write
 in the owner's previous step. Comparing the retained word twice loses the
 check on the destination. Dropping the equality on the last accepted
@@ -219,8 +238,8 @@ printed output, Python classification and mapping to the kernels have no
 functional proof. This replay tests agreement on a finite corpus.
 
 The driver accepts several fixed-arity operations in one invocation,
-preserving output order. The [48 additional controls](replay/model-cases.json)
-exercise all eight new decisions in a single batch.
+preserving output order. The [143 history controls](replay/model-cases.json)
+exercise the 23 additional functions in a single batch.
 
 ## Check a single history decision
 

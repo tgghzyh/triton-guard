@@ -11,7 +11,11 @@ AnTT checked the arithmetic.
 ## What is checked
 
 The [test script](../ci/check_proofs.py) runs the [standalone
-theorems](../rattle/theory/src/Lib.antt) with their four negative controls.
+theorems](../rattle/theory/src/Lib.antt) with eleven negative controls. The workflow also runs
+[the model checks](../ci/check_models.py) on ten fixtures, six CUDA
+recordings with independent plans and twenty archived vLLM captures.
+These jobs check AnTT. A local run of [the formal suite](trace-proofs.md#build-and-check-the-tools)
+also builds and exercises the Rattle implementation.
 It then generates projects in a temporary directory from the trusted
 examples below. Each project must pass before one deliberately false
 claim is substituted into the generated source.

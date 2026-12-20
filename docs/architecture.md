@@ -4,8 +4,14 @@ The [trace proof CLI](trace-proofs.md) builds and checks complete
 recordings. Its three extractors cover [prefix transitions](prefix-model.md),
 [ownership](ownership-model.md) and [speculative paths](speculation-model.md).
 The verifier derives the obligations again from the supplied recording.
-It deduplicates arithmetic claims, checks each AnTT project and compares
-every output in ordered Rattle batches. A separate policy compares the
+A separate [reader for each model](../src/triton_guard/_binding.py)
+consumes the ordered calls, carrying scalar results into later arguments.
+Missing, surplus or reordered calls fail reconstruction. Each physical
+prefix write is recomputed from a logical position and a page. An optional
+[plan](trace-proofs.md#check-an-independent-schedule) binds the expected
+events, rows and widths to a second input. Arithmetic claims share AnTT
+facts while their original order is retained. The compiled Rattle driver
+checks every predicted result in batches. A separate policy compares the
 observed kind with the user's expected kind.
 
 The verification boundary is the [Rattle library](../rattle/src/lib.rt).

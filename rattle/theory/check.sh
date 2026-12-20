@@ -68,3 +68,29 @@ reject bad_path <<'ANTT'
 bad_path : (child : ℕ) → child < child
 bad_path child = omega
 ANTT
+
+reject bad_reopen <<'ANTT'
+
+bad_reopen : (first prior next old new : ℕ) → first < prior + 1 →
+    prior < next + 1 → Equal old 1 → Equal first next → Equal new 1
+bad_reopen first prior next old new chain link frozen same = omega
+ANTT
+
+reject bad_epoch <<'ANTT'
+
+bad_epoch : (prior next : ℕ) → prior < next + 1 → prior < next
+bad_epoch prior next weak = omega
+ANTT
+
+reject bad_parent <<'ANTT'
+
+bad_parent : (parent prior child : ℕ) → prior < child →
+    parent < child → Equal parent prior
+bad_parent parent prior child increasing earlier = omega
+ANTT
+
+reject bad_skip <<'ANTT'
+
+bad_skip : (cursor : ℕ) → Equal (cursor + 2) (cursor + 1)
+bad_skip cursor = omega
+ANTT

@@ -10,6 +10,16 @@ from .lifetime import _advance, _Page, _validate
 _Record = dict[str, Any]
 _VECTORS = ("before", "retained", "copied")
 _SNAPSHOT = {"words", *_VECTORS}
+_ALLOC, _SHARE, _DROP, _READ, _WRITE = range(5)
+_ACTION = {
+    "alloc": _ALLOC,
+    "share": _SHARE,
+    "release": _DROP,
+    "detach": _DROP,
+    "read": _READ,
+    "write": _WRITE,
+}
+_INVALID = 1 << 32
 
 
 def _word(value: Any) -> bool:
@@ -49,8 +59,44 @@ def _compare(left: int, right: int, expression: str | None = None) -> str:
 
 
 @dataclass
+class _State:
+    """Last admitted scalar outputs and a sparse map of live alias bits."""
+
+    generation: int
+    refs: int
+    frozen: int
+    live: set[int] = field(default_factory=set)
+
+
+@dataclass
+class _Update:
+    block: int
+    actor: int
+    member: int
+    state: _State
+
+    def commit(self, states: dict[int, _State], expected: _Page, request: str) -> None:
+        # owner_member preserves every other alias for a non-allocation.
+        # A fresh generation has its own empty set. Only the actor changes.
+        state = self.state
+        if self.member:
+            state.live.add(self.actor)
+        else:
+            state.live.discard(self.actor)
+        if (
+            state.generation != expected.generation
+            or state.refs != len(state.live)
+            or state.refs != len(expected.holders)
+            or state.frozen != int(expected.readonly)
+            or self.member != int(request in expected.holders)
+        ):
+            raise ValueError("ownership transition disagrees with the lifetime checker")
+        states[self.block] = state
+
+
+@dataclass
 class _Evidence:
-    calls: list[tuple[str, list[int], bool]] = field(default_factory=list)
+    calls: list[tuple[str, list[int], bool | int]] = field(default_factory=list)
     goals: list[str] = field(default_factory=list)
 
     def result(self, kind: str, step: int | None, detail: str) -> _Record:
@@ -60,42 +106,74 @@ class _Evidence:
             kind=kind, step=step, detail=detail, calls=self.calls, goals=self.goals
         )
 
-    def access(self, e: _Record, page: _Page) -> bool:
-        tag, current = e["generation"], page.generation
-        refs, member = len(page.holders), int(e["request"] in page.holders)
-        self.goals.append(_compare(tag, current))
-        if e["op"] == "write":
-            frozen = int(page.readonly)
-            args = [tag, current, refs, member, frozen]
-            valid = tag == current and refs == 1 and member == 1 and not frozen
-            self.calls.append(("writable", args, valid))
-            self.goals.extend(
-                [_compare(refs, 1), _compare(member, 1), _compare(frozen, 0)]
-            )
-        else:
-            joining = int(e["op"] == "share")
-            args = [tag, current, refs, member, joining]
-            valid = tag == current and refs > 0 and member + joining == 1
-            self.calls.append(("reference", args, valid))
+    def transition(
+        self, block: int, actor: int, action: int, tag: int, page: _State | None
+    ) -> _Update | None:
+        """Predict the scalar returns checked by the compiled Rattle driver."""
+        old = page or _State(0, 0, 0)
+        current, refs, frozen = old.generation, old.refs, old.frozen
+        member = int(actor in old.live)
+        if action == _ALLOC:
+            known = int(page is not None)
+            valid = refs == 0 and (not known or current + 1 == tag)
+            stamp = tag if valid else _INVALID
+            self.calls.append(("owner_stamp", [known, refs, current, tag], stamp))
+            self.goals.append(_compare(refs, 0))
+            if known:
+                self.goals.append(_compare(current + 1, tag, f"({current} + 1)"))
+                self.calls.append(("reusable", [refs, current, tag], valid))
+            if not valid:
+                return None
+            current = stamp
+            self.goals.append(_compare(stamp, tag))
+        elif action == _WRITE:
+            valid = tag == current and refs == member == 1 and frozen == 0
             self.goals.extend(
                 [
+                    _compare(tag, current),
+                    _compare(refs, 1),
+                    _compare(member, 1),
+                    _compare(frozen, 0),
+                ]
+            )
+        else:
+            joining = int(action == _SHARE)
+            valid = tag == current and refs > 0 and member + joining == 1
+            self.goals.extend(
+                [
+                    _compare(tag, current),
                     _compare(refs, 0),
                     _compare(member + joining, 1, f"({member} + {joining})"),
                 ]
             )
-        return valid
 
-    def reuse(self, page: _Page, proposed: int) -> bool:
-        refs, previous = len(page.holders), page.generation
-        valid = not refs and previous + 1 == proposed
-        self.calls.append(("reusable", [refs, previous, proposed], valid))
-        self.goals.extend(
+        count = refs + int(action in (_ALLOC, _SHARE)) - int(action == _DROP)
+        args = [tag, current, refs, member, frozen]
+        self.calls.append(("owner_refs", [action, *args], count if valid else _INVALID))
+        if action == _WRITE:
+            self.calls.append(("writable", args, valid))
+        elif action != _ALLOC:
+            self.calls.append(("reference", [*args[:4], int(action == _SHARE)], valid))
+        if not valid:
+            return None
+
+        held = int(action != _DROP)
+        locked = action if action in (_ALLOC, _SHARE) else frozen
+        self.calls.extend(
             [
-                _compare(refs, 0),
-                _compare(previous + 1, proposed, f"({previous} + 1)"),
+                ("owner_member", [action, actor, actor, member], held),
+                ("owner_frozen", [action, frozen], locked),
             ]
         )
-        return valid
+        # Conservation across a single alias update. Addition avoids signed
+        # subtraction in the generated natural-number obligations.
+        self.goals.append(f"Equal ({refs} + {held}) ({count} + {member})")
+        if action != _ALLOC:
+            self.goals.append(f"{locked} < 2")
+            if frozen:
+                self.goals.append(f"Equal {locked} 1")
+        live = set() if action == _ALLOC else old.live
+        return _Update(block, actor, held, _State(current, count, locked, live))
 
     def detach(self, e: _Record, snapshots: dict[int, list[int]]) -> _Record | None:
         step, block, target = e["step"], e["block"], e["target"]
@@ -137,26 +215,31 @@ def analyze(events: list[_Record]) -> _Record:
     """Replay ownership metadata and check all supplied copy observations."""
     _check_events(events)
     pages: dict[int, _Page] = {}
+    states: dict[int, _State] = {}
+    aliases: dict[str, int] = {}
     snapshots: dict[int, list[int]] = {}
     evidence = _Evidence()
     for e in events:
         op, step = e["op"], e["step"]
         if op == "gap":
             return evidence.result("incomplete", step, "missing page history")
-        block = e["block"]
-        allowed = True
-        if op != "alloc":
-            if block not in pages:
-                return evidence.result("incomplete", step, "missing source allocation")
-            allowed = evidence.access(e, pages[block])
-        if allowed and op in ("alloc", "detach"):
-            dst = e["target"] if op == "detach" else block
-            if dst in pages:
-                tag = e["target_generation"] if op == "detach" else e["generation"]
-                allowed = evidence.reuse(pages[dst], tag)
-
-        # _advance updates the reference set. All arguments above describe
-        # the state before the operation, including the old target count.
+        block, request = e["block"], e["request"]
+        if op != "alloc" and block not in states:
+            return evidence.result("incomplete", step, "missing source allocation")
+        # Intern strings by exact identity. In particular, r01 and r1 differ.
+        actor = aliases.setdefault(request, len(aliases))
+        source = evidence.transition(
+            block, actor, _ACTION[op], e["generation"], states.get(block)
+        )
+        dest = None
+        if source is not None and op == "detach":
+            dst = e["target"]
+            dest = evidence.transition(
+                dst, actor, _ALLOC, e["target_generation"], states.get(dst)
+            )
+        allowed = source is not None and (op != "detach" or dest is not None)
+        # Cross-check the existing lifetime implementation on its own map.
+        # Stage both sides of a detach before changing either alias set.
         failure = _advance(pages, e, step)
         if allowed != (failure is None):
             raise ValueError("ownership decision disagrees with the lifetime checker")
@@ -168,8 +251,11 @@ def analyze(events: list[_Record]) -> _Record:
                 return mismatch
         elif op in ("alloc", "write"):
             snapshots.pop(block, None)
+        for update in (source, dest):
+            if update is not None:
+                update.commit(states, pages[update.block], request)
 
-    if not evidence.calls:
+    if all(e["op"] == "alloc" for e in events):
         return evidence.result(
             "incomplete", events[-1]["step"], "only initial allocations observed"
         )

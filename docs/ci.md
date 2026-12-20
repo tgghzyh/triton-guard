@@ -7,7 +7,9 @@ network service or package installation.
 
 For [trace proof gates](trace-proofs.md), run `triton-guard check-proof`
 as a separate step with the original capture and a pinned model. Use
-`--require-formal` when both tools must pass. The composite action runs
+`--require-formal` when both tools must pass. Use
+`--coverage scheduler.jsonl --require-coverage` to also require an
+[independent plan](trace-proofs.md#check-an-independent-schedule). The composite action runs
 replay checks only. See [AnTT automation](proof-ci.md).
 
 ## Try it in this checkout

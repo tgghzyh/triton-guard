@@ -35,6 +35,71 @@ has a `prefix_overwrite` finding. Step 4 is when the conflict becomes
 observable. The conflicting write was planned at step 2. A request that
 never returns could already have finished.
 
+To replay the contracts, follow the [tool setup](trace-proofs.md#build-and-check-the-tools)
+and run the same check with both executables. For the failing example,
+expect `kind=prefix_overwrite`, `step=4` and `full_check=true`. A successful
+check confirms that the evidence supports the expected finding.
+
+```sh
+triton-guard check-proof overwritten --against examples/prefix-model-bad.jsonl \
+  --model prefix --expect prefix_overwrite \
+  --antt "$ANTT_BIN" --rattle "$RATTLE_BIN" --require-formal --json
+```
+
+## Compare the plan with PyTorch writes
+
+With PyTorch installed, run the [marker experiment](../examples/observe_prefix.py)
+in a fresh directory. CPU is the default. To repeat on an available GPU,
+use `--device cuda` and a different directory. Add both `--antt "$ANTT_BIN"`
+and `--rattle "$RATTLE_BIN"` for formal replay.
+
+```sh
+python examples/observe_prefix.py --out markers
+```
+
+The owner fills ten slots on pages 5, 2 and 6, pauses for two batches,
+then appends three slots at step 3. Each batch uses the recorded indices
+to write distinct integers into a 32-slot tensor. The script synchronizes
+CUDA before each readback and checks the entire pool against a host copy.
+
+To exercise vLLM's `reshape_and_cache_flash` CUDA operator, run this on
+an idle, compatible GPU with vLLM installed.
+
+```sh
+python examples/observe_prefix.py --device cuda --backend vllm --out kv-stores
+```
+
+This variant writes separate FP16 K and V tensors with two heads and 64
+channels each. The host checks all 32 slots in both tensors after every
+batch, including untouched slots. The snapshots display the first key
+channel. The [recorded experiment](results/verification-2.md) uses synthetic
+data and the vLLM operator directly.
+
+| Recording | Step 1 writes | Step 2 writes | Expected prefix changes |
+| --- | --- | --- | --- |
+| `markers/clean.jsonl` | 26, 27 | 16, 17 | None |
+| `markers/negative.jsonl` | 25, 26, 27 | 8, 9 | Slot 25, then slots 8 and 9 |
+
+Inspect `cases.negative.observation.snapshots` in the JSON output. Each
+row lists the ten original slots in logical order after one batch.
+Slot 25 changes from 109 to 200 at step 1. Slots 8 and 9 change at
+step 2. They appear earlier in the table, but slot 25 is the first
+conflict. Both traces pass the individual batch checks. The owner must
+resume before the history check can diagnose the overwrite.
+
+The output directory also holds `clean/` and `negative/` proof bundles.
+Each check requires its own static [clean](../examples/plans/prefix-clean.jsonl)
+or [negative](../examples/plans/prefix-negative.jsonl) schedule. These list
+the expected rows, lengths and pool geometry without prescribing physical
+pages or slots. Marker observations are a separate experimental check on
+this synthetic tensor and stay outside the recorded worker data.
+
+```sh
+triton-guard check-proof markers/negative --against markers/negative.jsonl \
+  --model prefix --expect prefix_overwrite --require-coverage \
+  --coverage examples/plans/prefix-negative.jsonl
+```
+
 ## What each layer checks
 
 The [Python model](../src/triton_guard/prefix_model.py) validates every
@@ -45,25 +110,38 @@ on the retained pages. It visits page ranges without expanding cached
 tokens. Repeated physical pages cover nested prefixes, so a write counts
 only once per owner.
 
-For each resume, the [Rattle library](../rattle/src/lib.rt) checks the
-following obligations.
+For each resume, two counters start at zero. Each update takes the previous
+result as input. A [second pass](../src/triton_guard/_prefix_binding.py)
+groups recorded slots by adjacency, checks command order and carries each
+predicted result forward to its next use. Formal replay uses the
+[Rattle library](../rattle/src/lib.rt) to recompute each operation.
 
+- `prefix_extent` computes the live length of each old page as
+  `min(page_size, old_length - page_base)`. At step 4 the second page
+  holds `min(4, 6 - 4) = 2` cached slots.
+- `prefix_remap_total` adds one for each changed or missing page entry.
+  A separate presence flag distinguishes a missing entry from page zero.
 - `same_slot` compares the final live offset of each retained logical page.
   With a fixed positive capacity, distinct physical pages have disjoint
   slot ranges.
 - `prefix_conflict` checks page equality, distinct aliases, strict ordering
   between observations and interval overlap. `physical_slot` recomputes the
   first slot of the intervening write range.
+- `prefix_hit_total` adds the size of the intersection of the write
+  `[start, stop)` and the live range `[0, cached)`. For the failing example
+  `[1, 3)` intersects `[0, 2)` in one slot. For the passing example
+  `[2, 3)` contributes zero. Repeated writes count separately.
+- `prefix_earlier` compares a hit with the earliest hit seen so far by
+  step, then by index in that batch's slot mapping. The initial bound
+  is `(resume_step, 0)`. All intervening writes precede that step.
 - `prefix_transition` accepts exactly when the step increases, the new
   prefix equals the old length, the length does not shrink, and the
-  reported remap and overwrite counts are both zero. The overwrite count
-  covers writes to retained live slots, including repeated writes.
+  resulting remap and overwrite counts are both zero.
 
 Concrete AnTT goals check arithmetic such as step order, append length,
-page bounds, slot calculations and overlaps. Checking a failing witness
-confirms the recorded violation. Use a new recording to evaluate a fix.
-The default commands above reconstruct evidence in Python. Formal replay
-also requires trusted tools from the [Rattle build](../rattle/README.md).
+page bounds, slot calculations, counter updates and witness order.
+The default commands reconstruct evidence in Python. Use a new recording
+to evaluate a fix.
 
 The first disagreement is ordered by resume step and row. Within a row,
 length takes precedence over page changes, then overwrites. Among
@@ -80,11 +158,15 @@ Record consecutive batches from one pool with stable pseudonyms. Use this
 model for append-only growth where prior pages stay mapped. Relocation,
 copy-on-write, preemption and rollback need separate evidence. A first
 observation can include an existing prefix whose origin remains unknown.
-Step numbers, lengths, pool dimensions and transition counts must fit
-unsigned 32-bit integers. Slot addresses use 64 bits.
+Step numbers, slot indices within a batch, lengths, pool dimensions and
+transition counts must fit unsigned 32-bit integers. Slot addresses and
+counter additions use 64 bits. A count outside the transition range stops
+the check before it can wrap.
 
-The recorder, grouping of slot ranges, alias encoding, counts and witness
-selection are trusted inputs to the contracts. A record describes planned
+Python still selects which page entries and spans to visit, links updates
+in sequence and maps the earliest hit back to its writer. Correct recording,
+stable alias encoding and complete extraction remain assumptions. A request
+that never resumes supplies no evidence of reuse. A record describes planned
 writes. To know which bytes the device stored, compare actual buffers.
 
 The [tests](../tests/test_prefix_model.py) check 720 two-page combinations

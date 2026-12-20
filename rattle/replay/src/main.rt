@@ -7,6 +7,163 @@ fn main() {
     // A single invocation can replay several fixed-arity decisions.
     // The caller checks one response for each command in the original order.
     while let Some(first) = args.next() {
+        if first.as_str() == "owner_stamp" {
+            let known: u32 = args.next().unwrap().parse().unwrap();
+            let refs: u32 = args.next().unwrap().parse().unwrap();
+            let previous: u32 = args.next().unwrap().parse().unwrap();
+            let proposed: u32 = args.next().unwrap().parse().unwrap();
+            let next = rowguard::owner_stamp(known, refs, previous, proposed);
+            println!("{next}");
+            continue;
+        }
+        if first.as_str() == "owner_refs" {
+            let action: u32 = args.next().unwrap().parse().unwrap();
+            let tag: u32 = args.next().unwrap().parse().unwrap();
+            let current: u32 = args.next().unwrap().parse().unwrap();
+            let refs: u32 = args.next().unwrap().parse().unwrap();
+            let member: u32 = args.next().unwrap().parse().unwrap();
+            let frozen: u32 = args.next().unwrap().parse().unwrap();
+            let next = rowguard::owner_refs(action, tag, current, refs, member, frozen);
+            println!("{next}");
+            continue;
+        }
+        if first.as_str() == "owner_frozen" {
+            let action: u32 = args.next().unwrap().parse().unwrap();
+            let frozen: u32 = args.next().unwrap().parse().unwrap();
+            let next = rowguard::owner_frozen(action, frozen);
+            println!("{next}");
+            continue;
+        }
+        if first.as_str() == "owner_member" {
+            let action: u32 = args.next().unwrap().parse().unwrap();
+            let actor: u32 = args.next().unwrap().parse().unwrap();
+            let tracked: u32 = args.next().unwrap().parse().unwrap();
+            let prior: u32 = args.next().unwrap().parse().unwrap();
+            let next = rowguard::owner_member(action, actor, tracked, prior);
+            println!("{next}");
+            continue;
+        }
+        if first.as_str() == "newer" {
+            let previous: u32 = args.next().unwrap().parse().unwrap();
+            let proposed: u32 = args.next().unwrap().parse().unwrap();
+            let value = rowguard::strictly_newer(previous, proposed);
+            println!("{value}");
+            continue;
+        }
+        if first.as_str() == "extend" {
+            let live: u32 = args.next().unwrap().parse().unwrap();
+            let child: u32 = args.next().unwrap().parse().unwrap();
+            let parent_code: u32 = args.next().unwrap().parse().unwrap();
+            let previous_code: u32 = args.next().unwrap().parse().unwrap();
+            assert!(live > 0);
+            let value = rowguard::extend_path(live, child, parent_code, previous_code);
+            println!("{value}");
+            continue;
+        }
+        if first.as_str() == "advance" {
+            let phase: u32 = args.next().unwrap().parse().unwrap();
+            let action: u32 = args.next().unwrap().parse().unwrap();
+            let code: u32 = args.next().unwrap().parse().unwrap();
+            assert!(phase <= 2);
+            assert!(action < 2);
+            let value = rowguard::advance_round(phase, action, code);
+            println!("{value}");
+            continue;
+        }
+        if first.as_str() == "select" {
+            let row: u32 = args.next().unwrap().parse().unwrap();
+            let capacity: u32 = args.next().unwrap().parse().unwrap();
+            let code: u32 = args.next().unwrap().parse().unwrap();
+            assert!(code > 0);
+            assert!(code <= capacity);
+            let value = rowguard::selected_slot(row, capacity, code);
+            println!("{value}");
+            continue;
+        }
+        if first.as_str() == "live_slot" {
+            let row: u32 = args.next().unwrap().parse().unwrap();
+            let capacity: u32 = args.next().unwrap().parse().unwrap();
+            let live: u32 = args.next().unwrap().parse().unwrap();
+            let slot: u64 = args.next().unwrap().parse().unwrap();
+            assert!(live > 0);
+            assert!(live <= capacity);
+            let value = rowguard::slot_in_draft(row, capacity, live, slot);
+            println!("{value}");
+            continue;
+        }
+        if first.as_str() == "commit" {
+            let phase: u32 = args.next().unwrap().parse().unwrap();
+            let code: u32 = args.next().unwrap().parse().unwrap();
+            let row: u32 = args.next().unwrap().parse().unwrap();
+            let capacity: u32 = args.next().unwrap().parse().unwrap();
+            let live: u32 = args.next().unwrap().parse().unwrap();
+            let owner: u32 = args.next().unwrap().parse().unwrap();
+            let actor: u32 = args.next().unwrap().parse().unwrap();
+            let current: u32 = args.next().unwrap().parse().unwrap();
+            let tag: u32 = args.next().unwrap().parse().unwrap();
+            let source: u32 = args.next().unwrap().parse().unwrap();
+            let slot: u64 = args.next().unwrap().parse().unwrap();
+            assert!(phase <= 2);
+            assert!(live > 0);
+            assert!(live <= capacity);
+            let value = rowguard::commit_copy(
+                phase, code, row, capacity, live, owner, actor, current, tag, source, slot
+            );
+            println!("{value}");
+            continue;
+        }
+        if first.as_str() == "extent" {
+            let length: u32 = args.next().unwrap().parse().unwrap();
+            let base: u32 = args.next().unwrap().parse().unwrap();
+            let size: u32 = args.next().unwrap().parse().unwrap();
+            assert!(base < length && size > 0);
+            let value = rowguard::prefix_extent(length, base, size);
+            println!("{value}");
+            continue;
+        }
+        if first.as_str() == "remaps" {
+            let prior_count: u32 = args.next().unwrap().parse().unwrap();
+            let old_page: u32 = args.next().unwrap().parse().unwrap();
+            let new_page: u32 = args.next().unwrap().parse().unwrap();
+            let present: u32 = args.next().unwrap().parse().unwrap();
+            assert!(present <= 1);
+            let value = rowguard::prefix_remap_total(prior_count, old_page, new_page, present);
+            println!("{value}");
+            continue;
+        }
+        if first.as_str() == "hits" {
+            let prior_count: u32 = args.next().unwrap().parse().unwrap();
+            let start: u32 = args.next().unwrap().parse().unwrap();
+            let stop: u32 = args.next().unwrap().parse().unwrap();
+            let cached: u32 = args.next().unwrap().parse().unwrap();
+            assert!(start < stop);
+            let value = rowguard::prefix_hit_total(prior_count, start, stop, cached);
+            println!("{value}");
+            continue;
+        }
+        if first.as_str() == "earlier" {
+            let prior_step: u32 = args.next().unwrap().parse().unwrap();
+            let prior_index: u32 = args.next().unwrap().parse().unwrap();
+            let candidate_step: u32 = args.next().unwrap().parse().unwrap();
+            let candidate_index: u32 = args.next().unwrap().parse().unwrap();
+            let value = rowguard::prefix_earlier(prior_step, prior_index, candidate_step, candidate_index);
+            println!("{value}");
+            continue;
+        }
+        if first.as_str() == "consume" {
+                    let cursor: u32 = args.next().unwrap().parse().unwrap();
+                    let total: u32 = args.next().unwrap().parse().unwrap();
+                    let position: u32 = args.next().unwrap().parse().unwrap();
+                    let planned_step: u32 = args.next().unwrap().parse().unwrap();
+                    let actual_step: u32 = args.next().unwrap().parse().unwrap();
+                    let planned_width: u32 = args.next().unwrap().parse().unwrap();
+                    let actual_width: u32 = args.next().unwrap().parse().unwrap();
+                    let next = rowguard::consume_record(
+                        cursor, total, position, planned_step, actual_step, planned_width, actual_width
+                    );
+                    println!("{next}");
+                    continue;
+                }
         if first.as_str() == "transition" {
             let prior_step: u32 = args.next().unwrap().parse().unwrap();
             let next_step: u32 = args.next().unwrap().parse().unwrap();

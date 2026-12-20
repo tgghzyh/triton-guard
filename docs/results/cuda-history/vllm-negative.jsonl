@@ -1,0 +1,4 @@
+{"version":1,"step":0,"requests":["r0"],"block_table":[[5,2,6]],"lengths":[10],"prefix_lengths":[0],"block_size":4,"num_blocks":8,"slot_mapping":[20,21,22,23,8,9,10,11,24,25]}
+{"version":1,"step":1,"requests":["r1"],"block_table":[[6]],"lengths":[4],"prefix_lengths":[1],"block_size":4,"num_blocks":8,"slot_mapping":[25,26,27]}
+{"version":1,"step":2,"requests":["r2"],"block_table":[[2]],"lengths":[2],"prefix_lengths":[0],"block_size":4,"num_blocks":8,"slot_mapping":[8,9]}
+{"version":1,"step":3,"requests":["r0"],"block_table":[[5,2,6,1]],"lengths":[13],"prefix_lengths":[10],"block_size":4,"num_blocks":8,"slot_mapping":[26,27,4]}

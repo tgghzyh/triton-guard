@@ -3,7 +3,9 @@
 ## 2.0.0 (unreleased)
 
 - Export evidence from an original recording with `prove`, then use [check-proof](docs/trace-proofs.md) as a CI gate. It requires a clean recording by default. Use a precise expected diagnosis to test a fault.
-- Ship seven JSONL samples, a batched Rattle driver, a complete local formal verification script and AnTT automation for 30 traces.
+- Check KV reference counts and ownership, speculative paths and commits, and multi-page prefix histories with Rattle. Replay every call in order and compare every recorded prefix write with its logical slot.
+- Use `--coverage` to bind an independent scheduler plan. Require it in CI with `--require-coverage`. Regenerate development trace certificates for manifest schema 2.
+- Ship seven JSONL samples, a batched Rattle driver and offline checks for 36 histories. Add [CUDA examples](docs/results/verification-2.md) for vLLM cache stores, PyTorch detach copies and SGLang state reuse.
 - Retain the 1.x APIs for reduced failures. See [migration](docs/compatibility.md).
 
 ### Development milestones included in 2.0

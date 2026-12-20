@@ -4,7 +4,7 @@
 
 [English](README.md) · [快速上手](#快速上手) · [形式化验证](docs/trace-proofs.md) · [项目架构](docs/architecture.md) · [实验数据](docs/evidence.md) · [持续集成](docs/ci.md) · [版本记录](CHANGELOG.md)
 
-[验证记录](docs/results/verification-2.md) · **19 个 Rattle 函数契约通过** · **16 个错误实现被拒绝** · **20 份 A10 记录完成复核**
+[验证记录](docs/results/verification-2.md) · **34 个 Rattle 函数契约** · **12 张 GPU 写入对照** · **20 份 vLLM 推理记录复核**
 
 ## 快速上手
 
@@ -28,6 +28,19 @@ triton-guard check-proof broken --against short.jsonl --expect copy_mismatch
 ```
 
 去掉 `--expect copy_mismatch` 后，工具默认要求记录正常，这次检查就会以状态码 1 失败。每次导出请用新路径。
+
+### 如何发现采集遗漏
+
+如果应该复制两个元素，采集端却只声明并记录了一个，单看这份记录可能会通过。可以在运行前从调度器取得独立计划。用[实测 CUDA 短复制](docs/results/cuda-history/cow-short.jsonl)和[两个元素的复制计划](examples/plans/cow.jsonl)试一次。
+
+```sh
+trace=docs/results/cuda-history/cow-short.jsonl
+triton-guard prove "$trace" --model ownership --coverage examples/plans/cow.jsonl --out observed
+triton-guard check-proof observed --model ownership --against "$trace" \
+  --coverage examples/plans/cow.jsonl --require-coverage --expect copy_mismatch
+```
+
+故障位于块 2 的第 2 个元素，预期 42，读回 0。如果把记录中的快照和声明长度同时截短，原计划会拒绝这次采集。可查看[计划格式](docs/trace-proofs.md#check-an-independent-schedule)和 [vLLM 实际写入与完整读回实验](docs/prefix-model.md)。
 
 ### 强制执行形式化验证
 

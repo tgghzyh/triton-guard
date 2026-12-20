@@ -1,0 +1,5 @@
+{"step": 4, "op": "verify", "request": "r0", "row": 1, "generation": 7, "capacity": 8, "parents": [-1, 0, 0, 2]}
+{"step": 4, "op": "resolve", "request": "r0", "row": 1, "generation": 7, "accepted": []}
+{"step": 5, "op": "verify", "request": "r0", "row": 1, "generation": 8, "capacity": 8, "parents": [-1, 0, 0, 2]}
+{"step": 5, "op": "resolve", "request": "r0", "row": 1, "generation": 8, "accepted": [0, 2]}
+{"step": 5, "op": "copy", "request": "r0", "row": 1, "generation": 8, "slot": 10, "source_generation": 8}

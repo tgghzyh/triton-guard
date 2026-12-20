@@ -1,5 +1,10 @@
 # Experiment record
 
+The [2.0 verification record](results/verification-2.md) covers the Rattle
+library, AnTT proofs, and synchronized cache readbacks on four A10 and
+eight RTX 3080 devices. The [six distinct event streams](results/cuda-history)
+can be replayed offline.
+
 For the two pretrained models, see the [controlled KV replay](model-replay.md).
 It compares a clean continuation with three injected faults in eight batch
 shapes per model on Windows. The Linux runs below cover separate tests.

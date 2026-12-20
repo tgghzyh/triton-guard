@@ -1,0 +1,47 @@
+{
+  "rattle_revision": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+  "antt": {
+    "kernel_build": "src-1cdaee743c7e0d3e0b822a8d11d51727b2d718601d1ad90746df933e35073cc1.bid-4b4ac732c5e9663c35140450dc00712c445ce7a9",
+    "version": "0.0.0"
+  },
+  "reports": [
+    {
+      "file": "rattle/theory/src/Lib.antt",
+      "verdict": "accepted",
+      "holes": {
+        "declarations": 0,
+        "goals": 0
+      },
+      "reused_declarations": 0,
+      "elaborated_this_run": true,
+      "declaration_count": 4,
+      "trust": {
+        "assumed": [],
+        "native_extensions": [
+          "nat"
+        ],
+        "on_trust": [],
+        "on_trust_elsewhere": 0
+      }
+    },
+    {
+      "file": "views/src/Lib.antt",
+      "verdict": "accepted",
+      "holes": {
+        "declarations": 0,
+        "goals": 0
+      },
+      "reused_declarations": 0,
+      "elaborated_this_run": true,
+      "declaration_count": 142,
+      "trust": {
+        "assumed": [],
+        "native_extensions": [
+          "nat"
+        ],
+        "on_trust": [],
+        "on_trust_elsewhere": 0
+      }
+    }
+  ]
+}

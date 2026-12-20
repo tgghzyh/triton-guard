@@ -1,0 +1,3 @@
+{"name":"mamba-live-steps","rows":2,"cols":4,"stride":8,"kernel_stride":4,"storage":16}
+{"name":"mamba-buffer-pitch","rows":2,"cols":4,"stride":8,"kernel_stride":8,"storage":16}
+{"name":"long-prefill","rows":821,"cols":1,"stride":2621440,"kernel_stride":2621440,"bits":32}

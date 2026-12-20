@@ -1,0 +1,402 @@
+{
+  "passed": true,
+  "device": "cpu",
+  "interpreter": true,
+  "versions": {
+    "python": "3.13.13",
+    "torch": "2.14.0+cu130",
+    "triton": "3.8.0",
+    "cuda": "13.0"
+  },
+  "pdl": false,
+  "revisions": {
+    "before": "a8f850a9657e8c5437fd4b1c50d837762cf18bf7",
+    "after": "c0bdbb306b2c60557e2516b0d419eb293544a494"
+  },
+  "results": [
+    {
+      "stage": "before",
+      "capacity": 4,
+      "tree": false,
+      "dtype": "torch.float32",
+      "verify_matches": true,
+      "state_unchanged": true,
+      "guard": "ok",
+      "live_errors": 0,
+      "padding_errors": 0,
+      "next_step_matches": [
+        true,
+        true
+      ],
+      "next_step_sample": [
+        44.0,
+        108.0
+      ],
+      "next_step_expected": [
+        44.0,
+        108.0
+      ],
+      "passed": true
+    },
+    {
+      "stage": "after",
+      "capacity": 4,
+      "tree": false,
+      "dtype": "torch.float32",
+      "verify_matches": true,
+      "state_unchanged": true,
+      "guard": "ok",
+      "live_errors": 0,
+      "padding_errors": 0,
+      "next_step_matches": [
+        true,
+        true
+      ],
+      "next_step_sample": [
+        44.0,
+        108.0
+      ],
+      "next_step_expected": [
+        44.0,
+        108.0
+      ],
+      "passed": true
+    },
+    {
+      "stage": "before",
+      "capacity": 8,
+      "tree": false,
+      "dtype": "torch.float32",
+      "verify_matches": true,
+      "state_unchanged": true,
+      "guard": "layout",
+      "live_errors": 4,
+      "padding_errors": 4,
+      "next_step_matches": [
+        true,
+        false
+      ],
+      "next_step_sample": [
+        44.0,
+        0.0
+      ],
+      "next_step_expected": [
+        44.0,
+        108.0
+      ],
+      "passed": true
+    },
+    {
+      "stage": "after",
+      "capacity": 8,
+      "tree": false,
+      "dtype": "torch.float32",
+      "verify_matches": true,
+      "state_unchanged": true,
+      "guard": "ok",
+      "live_errors": 0,
+      "padding_errors": 0,
+      "next_step_matches": [
+        true,
+        true
+      ],
+      "next_step_sample": [
+        44.0,
+        108.0
+      ],
+      "next_step_expected": [
+        44.0,
+        108.0
+      ],
+      "passed": true
+    },
+    {
+      "stage": "before",
+      "capacity": 4,
+      "tree": true,
+      "dtype": "torch.float32",
+      "verify_matches": true,
+      "state_unchanged": true,
+      "guard": "ok",
+      "live_errors": 0,
+      "padding_errors": 0,
+      "next_step_matches": [
+        true,
+        true
+      ],
+      "next_step_sample": [
+        36.0,
+        84.0
+      ],
+      "next_step_expected": [
+        36.0,
+        84.0
+      ],
+      "passed": true
+    },
+    {
+      "stage": "after",
+      "capacity": 4,
+      "tree": true,
+      "dtype": "torch.float32",
+      "verify_matches": true,
+      "state_unchanged": true,
+      "guard": "ok",
+      "live_errors": 0,
+      "padding_errors": 0,
+      "next_step_matches": [
+        true,
+        true
+      ],
+      "next_step_sample": [
+        36.0,
+        84.0
+      ],
+      "next_step_expected": [
+        36.0,
+        84.0
+      ],
+      "passed": true
+    },
+    {
+      "stage": "before",
+      "capacity": 8,
+      "tree": true,
+      "dtype": "torch.float32",
+      "verify_matches": true,
+      "state_unchanged": true,
+      "guard": "layout",
+      "live_errors": 4,
+      "padding_errors": 4,
+      "next_step_matches": [
+        true,
+        false
+      ],
+      "next_step_sample": [
+        36.0,
+        0.0
+      ],
+      "next_step_expected": [
+        36.0,
+        84.0
+      ],
+      "passed": true
+    },
+    {
+      "stage": "after",
+      "capacity": 8,
+      "tree": true,
+      "dtype": "torch.float32",
+      "verify_matches": true,
+      "state_unchanged": true,
+      "guard": "ok",
+      "live_errors": 0,
+      "padding_errors": 0,
+      "next_step_matches": [
+        true,
+        true
+      ],
+      "next_step_sample": [
+        36.0,
+        84.0
+      ],
+      "next_step_expected": [
+        36.0,
+        84.0
+      ],
+      "passed": true
+    },
+    {
+      "stage": "before",
+      "capacity": 4,
+      "tree": false,
+      "dtype": "torch.bfloat16",
+      "verify_matches": true,
+      "state_unchanged": true,
+      "guard": "ok",
+      "live_errors": 0,
+      "padding_errors": 0,
+      "next_step_matches": [
+        true,
+        true
+      ],
+      "next_step_sample": [
+        44.0,
+        108.0
+      ],
+      "next_step_expected": [
+        44.0,
+        108.0
+      ],
+      "passed": true
+    },
+    {
+      "stage": "after",
+      "capacity": 4,
+      "tree": false,
+      "dtype": "torch.bfloat16",
+      "verify_matches": true,
+      "state_unchanged": true,
+      "guard": "ok",
+      "live_errors": 0,
+      "padding_errors": 0,
+      "next_step_matches": [
+        true,
+        true
+      ],
+      "next_step_sample": [
+        44.0,
+        108.0
+      ],
+      "next_step_expected": [
+        44.0,
+        108.0
+      ],
+      "passed": true
+    },
+    {
+      "stage": "before",
+      "capacity": 8,
+      "tree": false,
+      "dtype": "torch.bfloat16",
+      "verify_matches": true,
+      "state_unchanged": true,
+      "guard": "layout",
+      "live_errors": 4,
+      "padding_errors": 4,
+      "next_step_matches": [
+        true,
+        false
+      ],
+      "next_step_sample": [
+        44.0,
+        0.0
+      ],
+      "next_step_expected": [
+        44.0,
+        108.0
+      ],
+      "passed": true
+    },
+    {
+      "stage": "after",
+      "capacity": 8,
+      "tree": false,
+      "dtype": "torch.bfloat16",
+      "verify_matches": true,
+      "state_unchanged": true,
+      "guard": "ok",
+      "live_errors": 0,
+      "padding_errors": 0,
+      "next_step_matches": [
+        true,
+        true
+      ],
+      "next_step_sample": [
+        44.0,
+        108.0
+      ],
+      "next_step_expected": [
+        44.0,
+        108.0
+      ],
+      "passed": true
+    },
+    {
+      "stage": "before",
+      "capacity": 4,
+      "tree": true,
+      "dtype": "torch.bfloat16",
+      "verify_matches": true,
+      "state_unchanged": true,
+      "guard": "ok",
+      "live_errors": 0,
+      "padding_errors": 0,
+      "next_step_matches": [
+        true,
+        true
+      ],
+      "next_step_sample": [
+        36.0,
+        84.0
+      ],
+      "next_step_expected": [
+        36.0,
+        84.0
+      ],
+      "passed": true
+    },
+    {
+      "stage": "after",
+      "capacity": 4,
+      "tree": true,
+      "dtype": "torch.bfloat16",
+      "verify_matches": true,
+      "state_unchanged": true,
+      "guard": "ok",
+      "live_errors": 0,
+      "padding_errors": 0,
+      "next_step_matches": [
+        true,
+        true
+      ],
+      "next_step_sample": [
+        36.0,
+        84.0
+      ],
+      "next_step_expected": [
+        36.0,
+        84.0
+      ],
+      "passed": true
+    },
+    {
+      "stage": "before",
+      "capacity": 8,
+      "tree": true,
+      "dtype": "torch.bfloat16",
+      "verify_matches": true,
+      "state_unchanged": true,
+      "guard": "layout",
+      "live_errors": 4,
+      "padding_errors": 4,
+      "next_step_matches": [
+        true,
+        false
+      ],
+      "next_step_sample": [
+        36.0,
+        0.0
+      ],
+      "next_step_expected": [
+        36.0,
+        84.0
+      ],
+      "passed": true
+    },
+    {
+      "stage": "after",
+      "capacity": 8,
+      "tree": true,
+      "dtype": "torch.bfloat16",
+      "verify_matches": true,
+      "state_unchanged": true,
+      "guard": "ok",
+      "live_errors": 0,
+      "padding_errors": 0,
+      "next_step_matches": [
+        true,
+        true
+      ],
+      "next_step_sample": [
+        36.0,
+        84.0
+      ],
+      "next_step_expected": [
+        36.0,
+        84.0
+      ],
+      "passed": true
+    }
+  ]
+}

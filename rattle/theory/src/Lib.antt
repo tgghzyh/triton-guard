@@ -1,0 +1,25 @@
+from Prim.Native.Nat use ℕ, ◌<◌, ◌+◌, ◌*◌
+
+-- Cubical equality specialized to natural numbers.
+abbrev pub Equal : ℕ → ℕ → Type 0
+Equal a b = (i : 𝕀) → ℕ [ i = 0 ↦ a | i = 1 ↦ b ]
+
+-- Every live element has the same offset in both layouts.
+abbrev pub Agree : ℕ → ℕ → ℕ → ℕ → Type 0
+Agree rows cols pitch stride =
+    (row col : ℕ) → row < rows → col < cols →
+    Equal (row * pitch + col) (row * stride + col)
+
+-- At (1, 0) the two offsets reduce to the respective row strides.
+recover : (pitch stride : ℕ) →
+    Equal (1 * pitch + 0) (1 * stride + 0) → Equal pitch stride
+recover pitch stride witness = omega
+
+-- Left to right uses one live element. Right to left transports equality
+-- through the offset formula at each row and column.
+pub stride_iff : (rows cols pitch stride : ℕ) → 1 < rows → 0 < cols →
+    (Agree rows cols pitch stride → Equal pitch stride) ×
+    (Equal pitch stride → Agree rows cols pitch stride)
+stride_iff rows cols pitch stride many live =
+    (λ agree. recover pitch stride (agree 1 0 many live),
+     λ same row col _ _ i. row * (same i) + col)

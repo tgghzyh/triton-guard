@@ -1,0 +1,133 @@
+{
+  "passed": true,
+  "device": "cpu",
+  "interpreter": true,
+  "versions": {
+    "python": "3.13.13",
+    "torch": "2.14.0+cu130",
+    "triton": "3.8.0",
+    "cuda": "13.0"
+  },
+  "bases": 17722,
+  "cases": [
+    {
+      "id": "sglang-51164",
+      "before": {
+        "passed": true,
+        "rows": 2,
+        "kind": "layout",
+        "first_row": 1,
+        "exact_products": true
+      },
+      "after": {
+        "passed": true,
+        "rows": 2,
+        "kind": "ok",
+        "first_row": null,
+        "exact_products": true
+      }
+    },
+    {
+      "id": "sglang-56057",
+      "before": {
+        "passed": true,
+        "rows": 4,
+        "kind": "layout",
+        "first_row": 1,
+        "exact_products": true
+      },
+      "after": {
+        "passed": true,
+        "rows": 4,
+        "kind": "ok",
+        "first_row": null,
+        "exact_products": true
+      }
+    },
+    {
+      "id": "vllm-55375",
+      "before": {
+        "passed": true,
+        "rows": 2,
+        "kind": "layout",
+        "first_row": 1,
+        "exact_products": true
+      },
+      "after": {
+        "passed": true,
+        "rows": 2,
+        "kind": "ok",
+        "first_row": null,
+        "exact_products": true
+      }
+    },
+    {
+      "id": "vllm-57477",
+      "before": {
+        "passed": true,
+        "rows": 6,
+        "kind": "layout",
+        "first_row": 1,
+        "exact_products": true
+      },
+      "after": {
+        "passed": true,
+        "rows": 6,
+        "kind": "ok",
+        "first_row": null,
+        "exact_products": true
+      }
+    },
+    {
+      "id": "sglang-51285",
+      "before": {
+        "passed": true,
+        "rows": 821,
+        "kind": "overflow",
+        "first_row": 820,
+        "exact_products": true
+      },
+      "after": {
+        "passed": true,
+        "rows": 821,
+        "kind": "ok",
+        "first_row": null,
+        "exact_products": true
+      }
+    },
+    {
+      "id": "vllm-47671",
+      "before": {
+        "passed": true,
+        "rows": 7769,
+        "kind": "overflow",
+        "first_row": 7768,
+        "exact_products": true
+      },
+      "after": {
+        "passed": true,
+        "rows": 7769,
+        "kind": "ok",
+        "first_row": null,
+        "exact_products": true
+      }
+    },
+    {
+      "id": "vllm-61938",
+      "before": {
+        "passed": true,
+        "rows": 257,
+        "kind": "overflow",
+        "first_row": 256,
+        "exact_products": true
+      },
+      "after": {
+        "passed": true,
+        "rows": 257,
+        "kind": "ok",
+        "first_row": null,
+        "exact_products": true
+      }
+    }
+  ]
+}

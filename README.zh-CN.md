@@ -1,0 +1,108 @@
+# Triton Guard
+
+检查推理算子使用的行跨度是否和张量实际布局一致。即使所有写入都在显存分配范围内，也可能写错请求。你可以用一行 Python 在发起计算前检查参数，或直接在 CPU 上重放七组来自 SGLang 和 vLLM 的历史回归案例。
+
+[English](README.md) · [案例来源](docs/cases.md) · [实验记录](docs/evidence.md) · [Rattle 证明范围](rattle/README.md)
+
+![两个请求各预留八格，只用四格。按四格跨行会把请求 B 写到 A 的预留区。](docs/row-pitch.svg)
+
+在 A10 上直接跑 [SGLang 修复前后的 Mamba 算子](examples/README.md#run-the-sglang-mamba-kernel)，16 组实验的验证阶段输出全部正确。旧版仍然会把第二条请求的状态写进第一条请求的预留区。下一步读取该缓存时，第二条请求的一个输出分量从预期的 **108 变成了 0**。
+
+| 顺序验证，每条请求使用 4 步 | 验证阶段输出 | 有效区错误槽数 | 预留区改写槽数 | 第二条请求下一步输出分量 |
+| --- | --- | ---: | ---: | ---: |
+| 旧版，容量 4 | 正确 | 0 | 0 | 108 |
+| 旧版，容量 8 | 正确 | 4 | 4 | 0 |
+| 修复版，容量 8 | 正确 | 0 | 0 | 108 |
+
+[完整实验记录](docs/evidence.md#sglang-mamba-on-cuda)包含 FP32、BF16、顺序验证和树形验证。表中数值来自确定性输入下的单个算子，不能据此推断模型准确率或服务吞吐量。
+
+## 一分钟体验
+
+在仓库根目录使用 Python 3.10 或更新版本。核心功能只使用标准库。
+
+```sh
+python -m pip install .
+triton-guard demo sglang-51164
+triton-guard demo
+```
+
+[SGLang #51164](https://github.com/sgl-project/sglang/pull/51164) 的 Mamba 状态缓存为每个请求预留 8 步，本轮只验证 4 步。每步包含 16 个元素。旧公式把第二条请求的起点算成 64，实际起点应为 128。两者都在缓冲区内，当步输出甚至可能相同。
+
+## 在测试中检查实际张量
+
+```python
+import torch
+from triton_guard import check_tensor
+
+buffer = torch.empty(2, 8, 1, 4, 4)
+live = buffer[:, :4]
+wrong = check_tensor(live, kernel_stride=live[0].numel())
+print(wrong)  # LAYOUT  row 1, col 0  expected element 128, got 64
+assert wrong.all_in_bounds
+
+pitch = buffer.stride(0)
+check_tensor(live, kernel_stride=pitch).require_ok()
+```
+
+传入算子真正使用的 `kernel_stride`。参考跨度由张量元数据独立得到。第一维代表行，剩余维度必须能连续展平。指针从视图起点算起，所有单位均为元素。检查不会读取张量数据。支持常规跨步张量，包括普通整数类型。暂不支持稀疏、嵌套和 PyTorch 量化张量。
+
+没有 PyTorch 时可以直接检查形状，或把多组视图写在 JSON Lines 文件里。
+
+```sh
+triton-guard check --rows 2 --cols 4 --stride 8 --kernel-stride 4 --storage 16
+triton-guard batch examples/views.jsonl
+```
+
+这两个命令都包含故意保留的错误样例。`check` 和 `batch` 全部符合预期时返回 0，发现错误返回 1，输入格式不合法返回 2。`demo` 比较预期的修复前后结果，全部匹配时返回 0。
+
+## 如何复核第一个错误位置
+
+使用 Rattle 的证明工具 AnTT，可以对报告中的结论逐项做数学验证。第一条命令生成待验证的代码和输入清单，第二条命令才真正检查证明。输出目录需要是新目录。
+
+```sh
+triton-guard certify --out views
+antt check --no-cache views/src
+triton-guard certify examples/views.jsonl --out my-views
+antt check --no-cache my-views/src
+```
+
+检查覆盖报错位置之前的所有有效坐标、错误位置本身和错误原因。通过的样例则覆盖全部有效坐标。先核对 `views/views.json` 中的布局参数是否与算子一致。编译器安装方法和假设见[证明说明](rattle/README.md)。
+
+## 直接检查写入结果
+
+还没找到可疑的索引公式时，可以把实际状态和独立参考实现的完整缓冲区进行比较。两个缓冲区要分别初始化，预留区的初始值要相同。例子中有效状态完全一致，第一条请求的预留区却被写入了两个值。
+
+```python
+import torch
+from triton_guard import check_writes
+
+expected = torch.tensor([[1, 2, -1, -1], [3, 4, -1, -1]])
+actual = torch.tensor([[1, 2, 3, 4], [3, 4, -1, -1]])
+diff = check_writes(actual, expected, active=2)
+assert diff.live_errors == 0 and diff.padding_errors == 2
+assert diff.first_padding == (0, 2)
+```
+
+真实回归测试可调用 `diff.require_ok()`。每个位置可以包含多维状态。浮点容差只用于有效区，比较时至少使用 FP32 精度。预留区按数值精确比较，两个相同位置的浮点 NaN 视为相等。覆盖后值没有变化的写入无法通过最终值识别。这项检查会读取张量并可能同步 GPU，适合测试环境。
+
+## 怎么读结果
+
+- `layout` 表示第一个写错的位置仍在缓冲区内。
+- `bounds` 表示第一个错误地址已经超出给定存储范围。
+- `overflow` 表示行号和跨度的乘积超过了指定的有符号整数范围。
+- `all_in_bounds` 和 `product_fits` 分别判断整个视图的精确地址范围与行乘法位宽。
+
+该模型只覆盖 `行号 × 行跨度 + 列号`，默认对行乘法检查 32 位，也可指定 64 位。它不会自动读取 Triton 源代码、推断编译器类型提升、检查列加法的窄位宽运算、间接页表或并发行为。七组案例都是从合并补丁归约出的公式，适合做回归对照。
+
+## 进一步验证
+
+```sh
+python -m unittest discover -s tests -v
+python benchmarks/check.py
+python examples/mamba_stride.py --device cpu
+python examples/replay_offsets.py --device cpu
+```
+
+最后两条需要兼容的 PyTorch 和 Triton 环境。使用 `--device cuda` 可以测试编译后的示例内核。[Rattle 实现](rattle/README.md)验证了行跨度、行内偏移、先扩位再乘法以及有符号位宽判断等契约。也可以用 `bash rattle/replay.sh ../anthropics-rattle examples/views.jsonl` 与 Python 交叉验证。证明的范围限于这些函数与数学模型，Python 包运行时不依赖 Rattle。
+
+欢迎按[贡献指南](CONTRIBUTING.md)提供来源明确、能够独立核对的最小案例。

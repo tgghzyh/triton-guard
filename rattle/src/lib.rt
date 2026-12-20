@@ -1,0 +1,60 @@
+//! Contiguous columns, zero base, nonnegative element strides.
+
+/// Compare the first element of row 1, the first possible mismatch.
+/// Each verified caller must establish that this element is live.
+#[total]
+pub fn row_one_matches(rows: u32, active: u32, stride: u32, pitch: u32) -> bool
+    requires { (1 < rows) × (0 < active) × (active ≤ stride) }
+    ensures { result ≡ eqb pitch stride }
+{
+    pitch == stride
+}
+
+/// How far the packed address falls behind the physical address on row 1.
+#[total]
+pub fn packed_gap(rows: u32, step: u32, active: u32, stride: u32) -> u32
+    requires { (1 < rows) × (step < active) × (active < stride) }
+    ensures { (0 < result) × (active + step + result ≡ stride + step) }
+{
+    stride - active
+}
+
+/// Compute the corrected element index for any live column of a row.
+/// Require an index representable in the nonnegative half of signed i32.
+#[total]
+pub fn row_offset(row: u32, step: u32, active: u32, stride: u32) -> u32
+    requires { (step < active) × (active ≤ stride) × (row * stride + step < 2147483648) }
+    ensures {
+        (result ≡ row * stride + step) ×
+        (row * stride ≤ result) ×
+        (result < row * stride + active) ×
+        (result < row * stride + stride) ×
+        (result < 2147483648)
+    }
+{
+    row * stride + step
+}
+
+/// Widen both operands before multiplying, even for a 32-bit kernel.
+#[total]
+pub fn wide_product(row: u32, pitch: u32) -> u64
+    ensures { result ≡ row * pitch }
+{
+    (row as u64) * (pitch as u64)
+}
+
+/// Test the mathematical product against the first unrepresentable value.
+#[total]
+pub fn product_fits(product: u64, bits: u32) -> bool
+    requires { (bits ≡ 32) ⊎ (bits ≡ 64) }
+    ensures {
+        (bits ≡ 32 → result ≡ ltb product 2147483648) ×
+        (bits ≡ 64 → result ≡ ltb product 9223372036854775808)
+    }
+{
+    if bits == 32 {
+        product < 2147483648
+    } else {
+        product < 9223372036854775808
+    }
+}

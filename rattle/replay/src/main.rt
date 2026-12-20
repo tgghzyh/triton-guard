@@ -1,0 +1,36 @@
+//! Trusted fixture driver. Arguments are rows, active, stride, pitch, bits.
+//! The library has functional contracts. This driver has no output contract.
+
+#[unconfined]
+fn main() {
+    let mut args = std::env::args().skip(1);
+    let rows: u32 = args.next().unwrap().parse().unwrap();
+    let active: u32 = args.next().unwrap().parse().unwrap();
+    let stride: u32 = args.next().unwrap().parse().unwrap();
+    let pitch: u32 = args.next().unwrap().parse().unwrap();
+    let bits: u32 = args.next().unwrap().parse().unwrap();
+
+    assert!(rows > 1);
+    assert!(active > 0);
+    assert!(active <= stride);
+    assert!(pitch > 0);
+    assert!(bits == 32 || bits == 64);
+
+    let agrees = rowguard::row_one_matches(rows, active, stride, pitch);
+    let start = if stride < 2147483648 {
+        rowguard::row_offset(1, 0, active, stride) as u64
+    } else {
+        rowguard::wide_product(1, stride)
+    };
+    let gap = if active < stride {
+        rowguard::packed_gap(rows, 0, active, stride)
+    } else {
+        0
+    };
+
+    // Materialize the product in a wide type, independently of the
+    // division-based row limit used by the Python checker.
+    let last = rowguard::wide_product(rows - 1, pitch);
+    let fits = rowguard::product_fits(last, bits);
+    println!("{agrees} {fits} {last} {start} {gap}");
+}

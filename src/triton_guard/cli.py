@@ -1,0 +1,189 @@
+"""Command line checks and reproducible regression cases."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from collections.abc import Iterator
+from importlib import resources
+from pathlib import Path
+from typing import Any
+
+from .certificates import export_certificates
+from .layout import check_layout
+
+
+def _cases() -> list[dict[str, Any]]:
+    path = resources.files("triton_guard").joinpath("cases.json")
+    records: list[dict[str, Any]] = json.loads(path.read_text(encoding="utf-8"))
+    return records
+
+
+def _demo(args: argparse.Namespace) -> int:
+    results = []
+    for case in _cases():
+        if args.case and args.case != case["id"]:
+            continue
+        before = check_layout(**case["before"])
+        after = check_layout(**case["after"])
+        passed = before.kind == case["expected"] and after.ok
+        results.append(
+            {
+                **case,
+                "observed_before": before.as_dict(),
+                "observed_after": after.as_dict(),
+                "passed": passed,
+            }
+        )
+        if not args.json:
+            print(f"{case['id']}  {case['title']}")
+            print(f"  before  {before}")
+            print(f"  after   {after}")
+            if args.case:
+                print(f"  {case['note']}\n  {case['url']}")
+    if not results:
+        raise ValueError("unknown case, run 'triton-guard demo' to list IDs")
+    count = sum(r["passed"] for r in results)
+    if args.json:
+        print(json.dumps(results, indent=2))
+    else:
+        print(f"\n{count}/{len(results)} model pairs matched expectations.")
+    return int(count != len(results))
+
+
+def _check(params: dict[str, Any], as_json: bool) -> int:
+    result = check_layout(**params)
+    if as_json:
+        print(json.dumps(result.as_dict()))
+    else:
+        print(result)
+        bounds = "inside" if result.all_in_bounds else "outside"
+        print(f"Exact offsets: {bounds} the {result.storage}-element storage")
+        if not result.product_fits:
+            print(
+                f"Maximum rows for this i{result.bits} product: {result.max_safe_rows}"
+            )
+        if result.kind in ("layout", "bounds"):
+            print("Check the physical row stride in elements, including padding.")
+        elif result.kind == "overflow":
+            print("Check the index width before the row multiplication.")
+    return int(not result.ok)
+
+
+def _unique_fields(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    fields: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in fields:
+            raise ValueError(f"duplicate field {key!r}")
+        fields[key] = value
+    return fields
+
+
+def _records(path: str) -> Iterator[dict[str, Any]]:
+    source = sys.stdin if path == "-" else Path(path).open(encoding="utf-8")
+    line_no = 0
+    try:
+        for line_no, line in enumerate(source, 1):
+            try:
+                record = json.loads(line, object_pairs_hook=_unique_fields)
+                if not isinstance(record, dict):
+                    raise ValueError("expected one JSON object per line")
+                name = record.get("name", str(line_no))
+                if not isinstance(name, str):
+                    raise ValueError("name must be a string")
+                record["name"] = name
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"line {line_no}: {exc}") from exc
+            yield record
+    finally:
+        if source is not sys.stdin:
+            source.close()
+    if not line_no:
+        raise ValueError("no checks supplied")
+
+
+def _batch(path: str) -> int:
+    status = 0
+    for line_no, record in enumerate(_records(path), 1):
+        name = record.pop("name")
+        try:
+            report = check_layout(**record)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"line {line_no}: {exc}") from exc
+        print(json.dumps({"line": line_no, "name": name, **report.as_dict()}))
+        status |= int(not report.ok)
+    return status
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="triton-guard",
+        description="Compare declared row offsets with the physical tensor layout.",
+    )
+    commands = parser.add_subparsers(dest="command", required=True)
+    demo = commands.add_parser("demo", help="Replay reduced SGLang and vLLM cases")
+    demo.add_argument("case", nargs="?", help="One case ID, e.g. sglang-51164")
+    demo.add_argument("--json", action="store_true")
+    check = commands.add_parser("check", help="Check a single view, in elements")
+    for field, label in (
+        ("rows", "Number of live rows"),
+        ("cols", "Contiguous live elements in one row"),
+        ("stride", "Elements between physical row starts"),
+        ("kernel-stride", "Row pitch used in the kernel"),
+    ):
+        check.add_argument("--" + field, required=True, type=int, help=label)
+    check.add_argument(
+        "--bits",
+        default=32,
+        choices=(32, 64),
+        type=int,
+        help="Signed width of the row product only (default 32)",
+    )
+    check.add_argument(
+        "--storage", type=int, help="Elements available from the view origin"
+    )
+    check.add_argument("--json", action="store_true")
+    batch = commands.add_parser("batch", help="Check JSON Lines from a file or stdin")
+    batch.add_argument("path", help="File path or - for standard input")
+    cert = commands.add_parser(
+        "certify", help="Generate AnTT proof obligations for offline checking"
+    )
+    cert.add_argument(
+        "path",
+        nargs="?",
+        help="JSON Lines path or - for stdin. Defaults to all demo pairs.",
+    )
+    cert.add_argument("--out", type=Path, required=True, help="New output directory")
+    args = parser.parse_args(argv)
+    try:
+        if args.command == "demo":
+            return _demo(args)
+        if args.command == "batch":
+            return _batch(args.path)
+        if args.command == "certify":
+            records = (
+                list(_records(args.path))
+                if args.path
+                else [
+                    {"name": f"{case['id']} {stage}", **case[stage]}
+                    for case in _cases()
+                    for stage in ("before", "after")
+                ]
+            )
+            count = export_certificates(records, args.out)
+            print(f"Wrote obligations for {count} views to {args.out}.")
+            print(
+                "Verification pending. Run antt check --no-cache on the src directory."
+            )
+            return 0
+        params = vars(args).copy()
+        del params["command"]
+        as_json = params.pop("json")
+        return _check(params, as_json)
+    except (OSError, TypeError, ValueError) as exc:
+        parser.error(str(exc))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,28 @@
+{
+  "passed": true,
+  "device": "cuda",
+  "interpreter": false,
+  "versions": {
+    "python": "3.13.13",
+    "torch": "2.14.0+cu130",
+    "triton": "3.8.0",
+    "cuda": "13.0"
+  },
+  "gpu": "NVIDIA A10",
+  "two_rows": {
+    "shapes": 35,
+    "old_mismatches": 28,
+    "corrected_mismatches": 0,
+    "guard_disagreements": 0,
+    "old_live_errors": 84,
+    "old_unused_overwrites": 50
+  },
+  "one_row": {
+    "shapes": 35,
+    "old_mismatches": 0,
+    "corrected_mismatches": 0,
+    "guard_disagreements": 0,
+    "old_live_errors": 0,
+    "old_unused_overwrites": 0
+  }
+}

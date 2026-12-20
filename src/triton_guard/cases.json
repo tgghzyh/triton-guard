@@ -1,0 +1,72 @@
+[
+  {
+    "id": "sglang-51164",
+    "title": "Mamba verification state",
+    "url": "https://github.com/sgl-project/sglang/pull/51164",
+    "commit": "c0bdbb306b2c60557e2516b0d419eb293544a494",
+    "note": "Four live steps occupy half of each eight-step request buffer.",
+    "before": {"rows": 2, "cols": 64, "stride": 128, "kernel_stride": 64, "bits": 64},
+    "after": {"rows": 2, "cols": 64, "stride": 128, "kernel_stride": 128, "bits": 64},
+    "expected": "layout"
+  },
+  {
+    "id": "sglang-56057",
+    "title": "DCP log-sum-exp output",
+    "url": "https://github.com/sgl-project/sglang/pull/56057",
+    "commit": "2e7db4e19f7babfdd940b45d3a46c445d2381804",
+    "note": "At head zero, the transposed input advances by one element per batch and the contiguous output by eight.",
+    "before": {"rows": 4, "cols": 1, "stride": 8, "kernel_stride": 1, "bits": 64},
+    "after": {"rows": 4, "cols": 1, "stride": 8, "kernel_stride": 8, "bits": 64},
+    "expected": "layout"
+  },
+  {
+    "id": "vllm-55375",
+    "title": "PLE convolution state indices",
+    "url": "https://github.com/vllm-project/vllm/pull/55375",
+    "commit": "28e605fb330093fee5a2b98aebc19d9c268c1822",
+    "note": "The first column of a four-column block table contains one state index per request.",
+    "before": {"rows": 2, "cols": 1, "stride": 4, "kernel_stride": 1, "bits": 32},
+    "after": {"rows": 2, "cols": 1, "stride": 4, "kernel_stride": 4, "bits": 32},
+    "expected": "layout"
+  },
+  {
+    "id": "vllm-57477",
+    "title": "K-pool prefill tail blocks",
+    "url": "https://github.com/vllm-project/vllm/pull/57477",
+    "commit": "db1bfdd4fb0dd7b8226402ee00abc7a987561b7c",
+    "note": "The padded test fixture spaces 1,024-element tail blocks 1,280 elements apart.",
+    "before": {"rows": 6, "cols": 1024, "stride": 1280, "kernel_stride": 1024, "bits": 64},
+    "after": {"rows": 6, "cols": 1024, "stride": 1280, "kernel_stride": 1280, "bits": 64},
+    "expected": "layout"
+  },
+  {
+    "id": "sglang-51285",
+    "title": "Mamba packed prefill chunks",
+    "url": "https://github.com/sgl-project/sglang/pull/51285",
+    "commit": "eb59d71264853e71d7036cfe1ff508083abba9a4",
+    "note": "Each illustrative chunk spans 256 token rows at a projection stride of 10,240 elements.",
+    "before": {"rows": 821, "cols": 1, "stride": 2621440, "kernel_stride": 2621440, "bits": 32},
+    "after": {"rows": 821, "cols": 1, "stride": 2621440, "kernel_stride": 2621440, "bits": 64},
+    "expected": "overflow"
+  },
+  {
+    "id": "vllm-47671",
+    "title": "Decode KV page offsets",
+    "url": "https://github.com/vllm-project/vllm/pull/47671",
+    "commit": "095adf1fdc93d5554a3afbf26e97b399309c80db",
+    "note": "A page spans 480 token slots with 576 elements each.",
+    "before": {"rows": 7769, "cols": 1, "stride": 276480, "kernel_stride": 276480, "bits": 32},
+    "after": {"rows": 7769, "cols": 1, "stride": 276480, "kernel_stride": 276480, "bits": 64},
+    "expected": "overflow"
+  },
+  {
+    "id": "vllm-61938",
+    "title": "MLA split-KV logits",
+    "url": "https://github.com/vllm-project/vllm/pull/61938",
+    "commit": "689effee6d07bfeb0afe42d44046141657238c23",
+    "note": "Each batch row spans 32 heads, 512 splits and 513 logits workspace elements per split.",
+    "before": {"rows": 257, "cols": 1, "stride": 8404992, "kernel_stride": 8404992, "bits": 32},
+    "after": {"rows": 257, "cols": 1, "stride": 8404992, "kernel_stride": 8404992, "bits": 64},
+    "expected": "overflow"
+  }
+]

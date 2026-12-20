@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 940 302" role="img" aria-labelledby="title description">
+  <title id="title">The second request starts in another request’s padding</title>
+  <desc id="description">Two requests each use four of eight slots. A pitch of four directs B to the unused half of A. The correct pitch is eight.</desc>
+  <defs>
+    <pattern id="hatch" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(35)">
+      <rect width="7" height="7" fill="#482930"/>
+      <path d="M0 0V7" stroke="#895158" stroke-width="2"/>
+    </pattern>
+    <rect id="slot" x="0" width="39" height="45" rx="6"/>
+    <g id="four"><use href="#slot"/><use href="#slot" x="44"/><use href="#slot" x="88"/><use href="#slot" x="132"/></g>
+    <g id="row-a">
+      <use href="#four" fill="#163f55"/>
+      <g fill="#a9e4ff"><text x="19.5" y="29">A0</text><text x="63.5" y="29">A1</text><text x="107.5" y="29">A2</text><text x="151.5" y="29">A3</text></g>
+    </g>
+    <g id="labels-b"><text x="19.5" y="29">B0</text><text x="63.5" y="29">B1</text><text x="107.5" y="29">B2</text><text x="151.5" y="29">B3</text></g>
+    <g id="padding" fill="#202f40"><use href="#four"/><path d="M15 22h9m35 0h9m35 0h9m35 0h9" stroke="#657689" stroke-width="1.6"/></g>
+  </defs>
+  <rect width="940" height="302" rx="16" fill="#101c2a"/>
+  <g font-family="system-ui,sans-serif" fill="#eef5fa">
+    <text x="32" y="43" font-size="23" font-weight="600">Both writes fit. Only one lands in the right row.</text>
+    <g font-size="15" letter-spacing="1" fill="#a9bed4">
+      <text x="187" y="87">REQUEST A   /   SLOTS 0–7</text>
+      <text x="564" y="87">REQUEST B   /   SLOTS 8–15</text>
+    </g>
+    <g font-size="17" font-weight="500">
+      <text x="32" y="131" fill="#ffb0a0">Pitch 4</text>
+      <text x="32" y="159" fill="#adbed1" font-size="15">Live width</text>
+      <text x="32" y="205" fill="#86e4c2">Pitch 8</text>
+      <text x="32" y="233" fill="#adbed1" font-size="15">Physical stride</text>
+    </g>
+    <g font-family="ui-monospace,monospace" font-size="17" text-anchor="middle">
+      <use href="#row-a" x="187" y="110"/>
+      <use href="#four" x="363" y="110" fill="url(#hatch)"/>
+      <use href="#labels-b" x="363" y="110" fill="#ffcdbe"/>
+      <use href="#four" x="564" y="110" fill="#422a33"/>
+      <g fill="#ffb0a0" font-size="21"><text x="584" y="139">×</text><text x="628" y="139">×</text><text x="672" y="139">×</text><text x="716" y="139">×</text></g>
+      <use href="#padding" x="740" y="110"/>
+      <use href="#row-a" x="187" y="184"/>
+      <use href="#padding" x="363" y="184"/>
+      <use href="#four" x="564" y="184" fill="#174638"/>
+      <use href="#labels-b" x="564" y="184" fill="#abf0d7"/>
+      <use href="#padding" x="740" y="184"/>
+    </g>
+    <text x="32" y="275" fill="#adbed1" font-size="16">Mamba verification   /   4 live steps per request   /   8 slots reserved   /   × missing write</text>
+  </g>
+</svg>

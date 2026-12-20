@@ -1,0 +1,36 @@
+name: AnTT proofs
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      ANTT_BIN: ${{ github.workspace }}/anthropics-rattle/antt/target/release/antt
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install .
+      - name: Check out the pinned Rattle toolchain
+        uses: actions/checkout@v4
+        with:
+          repository: anthropics/rattle
+          ref: 3237c1496bb7566637d2bacf51c67d8c984d4e56
+          path: anthropics-rattle
+          persist-credentials: false
+      - name: Build AnTT using the upstream Rust toolchain and lockfile
+        working-directory: anthropics-rattle/antt
+        run: cargo build --release --locked -p antt
+      - name: Verify the stride theorem and reject the row-zero claim
+        run: bash rattle/theory/check.sh "$ANTT_BIN"
+      - name: Verify generated certificates and reject a changed offset
+        run: python -m unittest discover -s tests -p test_certificates.py -v

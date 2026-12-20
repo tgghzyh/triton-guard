@@ -1,0 +1,10 @@
+load("//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "replay",
+    proved = True,
+    deps = [
+        "//%s:rowguard" % package_name().removesuffix("/replay"),
+        "//library/std",
+    ],
+)

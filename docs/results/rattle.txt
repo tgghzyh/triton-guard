@@ -1,0 +1,30 @@
+Rattle 3237c1496bb7566637d2bacf51c67d8c984d4e56
+Positive check passed
+Negative check passed for row_one_matches
+Negative check passed for product_fits
+
+sglang-51164 before  layout  last row product 64
+sglang-51164 after  ok  last row product 128
+sglang-56057 before  layout  last row product 3
+sglang-56057 after  ok  last row product 24
+vllm-55375 before  layout  last row product 1
+vllm-55375 after  ok  last row product 4
+vllm-57477 before  layout  last row product 5120
+vllm-57477 after  ok  last row product 6400
+sglang-51285 before  overflow  last row product 2149580800
+sglang-51285 after  ok  last row product 2149580800
+vllm-47671 before  overflow  last row product 2147696640
+vllm-47671 after  ok  last row product 2147696640
+vllm-61938 before  overflow  last row product 2151677952
+vllm-61938 after  ok  last row product 2151677952
+Matched 14 fixture variants
+i32 2147483648 rows  ok  last row product 2147483647
+i32 2147483649 rows  overflow  last row product 2147483648
+i64 2147483649 rows  ok  last row product 9223372034707292160
+i64 2147483650 rows  overflow  last row product 9223372039002259455
+Matched 4 width controls
+
+mamba-live-steps  layout  last row product 4
+mamba-buffer-pitch  ok  last row product 8
+long-prefill  overflow  last row product 2149580800
+Matched 3 user views

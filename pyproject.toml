@@ -1,0 +1,41 @@
+[build-system]
+requires = ["hatchling>=1.26,<2"]
+build-backend = "hatchling.build"
+
+[project]
+name = "triton-guard"
+version = "0.1.0"
+description = "Check inference kernel row offsets against strided tensor views before launch"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+keywords = ["triton", "tensor", "inference", "layout", "testing"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Typing :: Typed",
+]
+
+[project.scripts]
+triton-guard = "triton_guard.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/triton_guard"]
+
+[tool.hatch.build.targets.sdist]
+include = ["/src", "/tests", "/docs", "/examples", "/rattle", "/benchmarks", "/README*.md", "/CONTRIBUTING.md", "/LICENSE", "/pyproject.toml"]
+
+[tool.ruff]
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "B", "I", "UP"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[[tool.mypy.overrides]]
+module = "torch"
+ignore_missing_imports = true

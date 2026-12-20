@@ -1,0 +1,77 @@
+{
+  "device": "cpu",
+  "interpreter": true,
+  "versions": {
+    "python": "3.13.13",
+    "torch": "2.14.0+cu130",
+    "triton": "3.8.0",
+    "cuda": "13.0"
+  },
+  "passed": true,
+  "results": [
+    {
+      "kernel": "ple",
+      "stage": "before",
+      "strided": false,
+      "guard": "ok",
+      "output_matches": true,
+      "passed": true
+    },
+    {
+      "kernel": "ple",
+      "stage": "before",
+      "strided": true,
+      "guard": "layout",
+      "output_matches": false,
+      "passed": true
+    },
+    {
+      "kernel": "ple",
+      "stage": "after",
+      "strided": false,
+      "guard": "ok",
+      "output_matches": true,
+      "passed": true
+    },
+    {
+      "kernel": "ple",
+      "stage": "after",
+      "strided": true,
+      "guard": "ok",
+      "output_matches": true,
+      "passed": true
+    },
+    {
+      "kernel": "dcp",
+      "stage": "before",
+      "strided": false,
+      "guard": "ok",
+      "output_matches": true,
+      "passed": true
+    },
+    {
+      "kernel": "dcp",
+      "stage": "before",
+      "strided": true,
+      "guard": "layout",
+      "output_matches": false,
+      "passed": true
+    },
+    {
+      "kernel": "dcp",
+      "stage": "after",
+      "strided": false,
+      "guard": "ok",
+      "output_matches": true,
+      "passed": true
+    },
+    {
+      "kernel": "dcp",
+      "stage": "after",
+      "strided": true,
+      "guard": "ok",
+      "output_matches": true,
+      "passed": true
+    }
+  ]
+}

@@ -10,6 +10,7 @@ from importlib import resources
 from pathlib import Path
 from typing import Any
 
+from . import __version__
 from .certificates import export_certificates
 from .layout import check_layout
 
@@ -120,6 +121,9 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="triton-guard",
         description="Compare declared row offsets with the physical tensor layout.",
+    )
+    parser.add_argument(
+        "--version", action="version", version="%(prog)s " + __version__
     )
     commands = parser.add_subparsers(dest="command", required=True)
     demo = commands.add_parser("demo", help="Replay reduced SGLang and vLLM cases")

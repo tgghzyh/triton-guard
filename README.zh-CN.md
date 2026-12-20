@@ -16,12 +16,23 @@
 
 [完整实验记录](docs/evidence.md#sglang-mamba-on-cuda)包含 FP32、BF16、顺序验证和树形验证。表中数值来自确定性输入下的单个算子，不能据此推断模型准确率或服务吞吐量。
 
+## 谁会用，Rattle 做了什么
+
+| 开发场景 | 用法 |
+| --- | --- |
+| 改动推理算子后，担心调用参数和缓存布局不一致 | 用 Python 的 [`GuardedKernel`](docs/launch.md) 包装一次启动入口。每次调用都检查实际传入的张量和跨度，有错误时在启动前报出第一处偏差。 |
+| 当步输出对了，下一步结果却异常 | 用 `check_writes` 逐槽比较中间状态和预留区。 |
+| 评审索引公式，需要把正确性假设说清楚 | 用 [Rattle 编写的函数](rattle/src/lib.rt)验证行内偏移、先扩位再乘法和位宽判断。使用 AnTT 检查具体布局的证明。 |
+
+我们用 Anthropic 的 [Rattle](https://github.com/anthropics/rattle) 写了 5 个有契约的函数和一个独立回放程序。正确版本通过验证，两处故意改错的代码都被拒绝。[编译后的程序](docs/results/rattle.txt)与 Python 在 14 个案例变体和 4 个位宽边界上的判断完全一致。日常使用无需安装 Rattle。证明只覆盖相应的算术函数和假设。
+
 ## 一分钟体验
 
 在仓库根目录使用 Python 3.10 或更新版本。核心功能只使用标准库。
 
 ```sh
 python -m pip install .
+triton-guard --version
 triton-guard demo sglang-51164
 triton-guard demo
 ```
@@ -29,6 +40,17 @@ triton-guard demo
 [SGLang #51164](https://github.com/sgl-project/sglang/pull/51164) 的 Mamba 状态缓存为每个请求预留 8 步，本轮只验证 4 步。每步包含 16 个元素。旧公式把第二条请求的起点算成 64，实际起点应为 128。两者都在缓冲区内，当步输出甚至可能相同。
 
 ## 在测试中检查实际张量
+
+已有 Triton 内核时，可以在测试中使用下面的写法。`states` 和 `pitch` 替换成实际内核的形参名。也可以调用 `checked.inspect(...)` 只看检查结果。
+
+```python
+from triton_guard import GuardedKernel
+
+checked = GuardedKernel(kernel, tensor="states", kernel_stride="pitch")
+checked[grid](live, live.stride(0))
+```
+
+[vLLM 卷积状态写回和 SGLang 多卡注意力合并的示例](docs/launch.md)包含启动前拦截和启动后逐元素对照。
 
 ```python
 import torch

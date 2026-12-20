@@ -4,7 +4,7 @@
 inference kernel's declared row pitch against a PyTorch view, or replay seven
 small regressions from SGLang and vLLM using only Python.
 
-[中文](README.zh-CN.md) · [Case studies](docs/cases.md) · [Triton examples](examples/README.md) · [Rattle contracts](rattle/README.md) · [Measurements](benchmarks/README.md)
+[中文](README.zh-CN.md) · [Launch checks](docs/launch.md) · [Case studies](docs/cases.md) · [Triton examples](examples/README.md) · [Rattle contracts](rattle/README.md) · [Measurements](benchmarks/README.md)
 
 ![Two requests reserve eight slots each. Using four live steps as the stride writes B into the unused half of A.](docs/row-pitch.svg)
 
@@ -24,6 +24,21 @@ This is a sequential, deterministic operator test on an NVIDIA A10.
 See [all 16 runs](docs/evidence.md#sglang-mamba-on-cuda) for FP32, BF16,
 sequential and tree verification. The numbers are operator values.
 
+## What runs where
+
+| When | Tool | What you get |
+| --- | --- | --- |
+| Before a kernel launch | Python [`GuardedKernel`](docs/launch.md) | Check the actual tensor and scalar arguments. Stop the call on a wrong row pitch. |
+| After a kernel launch | PyTorch and Triton | Compare intermediate states, including padding, against an independent reference. |
+| When reviewing index arithmetic | [Rattle](rattle/src/lib.rt) and [AnTT](rattle/README.md) | Check contracts for row offsets and signed products. Replay the same cases with a compiled implementation. |
+
+The [five functions written in Rattle](rattle/src/lib.rt) passed their
+contracts. Deliberately changing the stride test and the i32 boundary
+failed verification. The [compiled replay](docs/results/rattle.txt) matched
+Python on 14 case variants and four width controls. Rattle is optional.
+Its proofs apply to these arithmetic functions. They do not certify an
+entire Python program or a GPU kernel.
+
 ## Try a regression
 
 From a checkout with Python 3.10 or newer, install into your preferred virtual
@@ -31,6 +46,7 @@ environment. The package has no runtime dependencies.
 
 ```sh
 python -m pip install .
+triton-guard --version
 triton-guard demo sglang-51164
 ```
 
@@ -45,6 +61,20 @@ Each slot in the figure represents 16 elements in this case. Run
 from merged changes. They run without loading models or either framework.
 
 ## Check a kernel argument
+
+Already have a Triton kernel? Wrap the launch in a regression test.
+Here `states` and `pitch` are parameter names in the kernel signature.
+
+```python
+from triton_guard import GuardedKernel
+
+checked = GuardedKernel(kernel, tensor="states", kernel_stride="pitch")
+checked[grid](live, live.stride(0))
+```
+
+See [two pinned launch replays](docs/launch.md) for vLLM convolution
+writeback and SGLang distributed attention. The caller identifies the
+relevant pitch expression once. The guard checks each subsequent call.
 
 When a batch uses part of a preallocated buffer, derive the reference
 stride from the view. Pass the pitch that the **kernel actually computes**

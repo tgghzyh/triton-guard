@@ -1,4 +1,4 @@
-//! Contiguous columns, zero base, nonnegative element strides.
+//! Arithmetic contracts for tensor layouts, KV prefixes and state copies.
 
 /// Compare the first element of row 1, the first possible mismatch.
 /// Each verified caller must establish that this element is live.
@@ -54,6 +54,80 @@ pub fn physical_slot(block: u32, capacity: u32, offset: u32) -> u64
     }
 {
     wide_product(block, capacity) + (offset as u64)
+}
+
+/// Writes [start, stop) and the prefix [0, cached) on the same physical page.
+/// The first write is a witness whenever any write overlaps the prefix.
+#[total]
+pub fn prefix_overlap(capacity: u32, start: u32, stop: u32, cached: u32) -> bool
+    requires { (start < stop) × (stop ≤ capacity) × (cached ≤ capacity) }
+    ensures {
+        (result ≡ true → (start < stop) × (start < cached)) ×
+        (start < cached → result ≡ true)
+    }
+{
+    start < cached
+}
+
+/// Compare three observations of one cached page. Alias equality must
+/// preserve request identity across the observed window.
+#[total]
+pub fn prefix_conflict(
+    capacity: u32, start: u32, stop: u32, cached: u32,
+    old_page: u32, writer_page: u32, resumed_page: u32,
+    owner: u32, writer: u32, previous: u32, write_step: u32, resume_step: u32
+) -> bool
+    requires { (start < stop) × (stop ≤ capacity) × (cached ≤ capacity) }
+    ensures {
+        (result ≡ true →
+            (old_page ≡ writer_page) × (old_page ≡ resumed_page) ×
+            (eqb owner writer ≡ false) × (previous < write_step) ×
+            (write_step < resume_step) × (start < cached)) ×
+        (old_page ≡ writer_page → old_page ≡ resumed_page →
+            eqb owner writer ≡ false → previous < write_step →
+            write_step < resume_step → start < cached → result ≡ true)
+    }
+{
+    if old_page != writer_page {
+        return false;
+    }
+    if old_page != resumed_page {
+        return false;
+    }
+    if owner == writer {
+        return false;
+    }
+    if previous >= write_step {
+        return false;
+    }
+    if write_step >= resume_step {
+        return false;
+    }
+    prefix_overlap(capacity, start, stop, cached)
+}
+
+/// Check one historical offset before and after a request resumes.
+#[total]
+pub fn same_slot(prior: u32, current: u32, capacity: u32, offset: u32) -> bool
+    requires { offset < capacity }
+    ensures {
+        (result ≡ eqb (prior * capacity + offset) (current * capacity + offset)) ×
+        (prior ≡ current → result ≡ true)
+    }
+{
+    let before = physical_slot(prior, capacity, offset);
+    before == physical_slot(current, capacity, offset)
+}
+
+/// A saved allocation ticket must still name the current generation.
+#[total]
+pub fn generation_matches(producer: u32, current: u32) -> bool
+    ensures {
+        (result ≡ true → producer ≡ current) ×
+        (producer ≡ current → result ≡ true)
+    }
+{
+    producer == current
 }
 
 /// Test the mathematical product against the first unrepresentable value.

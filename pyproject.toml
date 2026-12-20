@@ -5,12 +5,12 @@ build-backend = "hatchling.build"
 [project]
 name = "triton-guard"
 dynamic = ["version"]
-description = "Check inference kernel layouts, KV page reuse and speculative state copies. Replay failures offline."
+description = "Verify AI inference cache invariants with Rattle and AnTT. Reduce KV cache and speculative state failures to replayable evidence."
 readme = "PYPI.md"
 requires-python = ">=3.10"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
-keywords = ["triton", "tensor", "inference", "layout", "testing"]
+keywords = ["triton", "inference", "kv-cache", "rattle", "formal-verification"]
 classifiers = [
     "Intended Audience :: Developers",
     "Operating System :: OS Independent",

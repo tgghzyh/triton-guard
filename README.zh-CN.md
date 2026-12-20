@@ -1,10 +1,36 @@
 # Triton Guard
 
-**推理时，槽位没越界也可能写错了请求。** Triton Guard 帮你核对 KV 缓存写入、页面复用和投机解码状态，把故障缩成一个能在 CPU 上重放的小测试。
+**用 [Rattle](rattle/README.md) 形式化验证 AI 推理中的缓存正确性。** 两个请求的写入地址都合法，也可能覆盖彼此的 KV 缓存。Triton Guard 从推理记录中提取反例，用 AnTT 证明地址和时序关系，再用带契约的 Rattle 函数复核判定。
 
 [English](README.md) · [快速上手](#快速上手) · [项目架构](docs/architecture.md) · [实验数据](docs/evidence.md) · [持续集成](docs/ci.md) · [兼容性](docs/compatibility.md) · [版本记录](CHANGELOG.md)
 
+[验证结果](docs/results/proofs.txt) · **11 个 Rattle 函数契约通过验证** · **8 个故意改错的实现全部被拒绝** · [四类缓存反例](docs/proofs.md)
+
 ## 快速上手
+
+### 从源码验证一次前缀覆盖
+
+在[三步样例](examples/prefix-overwrite.jsonl)里，`r0` 暂停后，`r1` 写入槽位 8。等 `r0` 恢复时，它仍依赖槽位 8 和 9。单看每一步，写入地址都符合页表。把三步放在一起，才能判断这次写入覆盖了仍在使用的前缀。
+
+请在仓库根目录使用 Python 3.10 或更新版本运行。下面的证据命令从 1.2 开始提供。
+
+```sh
+python -m pip install .
+triton-guard minimize examples/prefix-overwrite.jsonl --continuity --out paused
+triton-guard certify --bundle paused --out proof
+triton-guard verify-proof proof --against examples/prefix-overwrite.jsonl --json
+```
+
+这一步在 CPU 上重新缩减记录、核对证据。预期 `original` 为 `matched`，`antt` 和 `rattle` 都是 `not_run`，`full_check` 为 `false`。要完成形式化检查，请先[构建固定版本的工具](docs/proofs.md#run-the-formal-checks)，再运行
+
+```sh
+triton-guard verify-proof proof --against examples/prefix-overwrite.jsonl \
+  --antt "$ANTT_BIN" --rattle "$RATTLE_BIN" --require-formal --json
+```
+
+成功时 `full_check` 为 `true`，说明在[记录假设](docs/proofs.md#what-the-result-means)下，这个冲突确实成立。GPU 实际写入的值和模型最终输出仍需单独观测。
+
+### 用已发布的版本复现迟到写入
 
 在 Python 3.10 或更新版本的虚拟环境里运行。核心检查只依赖标准库，不需要 GPU、模型权重或源码。
 
@@ -117,6 +143,6 @@ triton-guard verify repro
 
 在原有的 [SGLang #51164 A10 算子实验](docs/evidence.md#sglang-mamba-on-cuda)中，验证阶段的输出全部正确。旧内核把第二个请求的状态写进了第一个请求的预留区。下一步复用缓存时，一个输出分量从预期的 **108 变成了 0**。用 `triton-guard demo` 可以在 CPU 上核对[七组历史回归](docs/cases.md)的修复前后公式。
 
-可选的 [Anthropic Rattle 实现](rattle/README.md)验证了 7 个算术函数的契约。故意改错行跨度、整数宽度边界、槽位偏移和状态代次的 4 个版本均被拒绝。证明范围限于这些函数和假设。日常安装和使用无需 Rattle。
+[Rattle 源码](rattle/src/lib.rt)给出了行偏移、物理槽位、前缀冲突和状态复制的前置条件与结论。[证明测试](docs/proof-ci.md)展示了如何故意改错这些结论并检查工具的反应。日常重放只需 Python。
 
 [如何提交案例](CONTRIBUTING.md) · [实验复现](examples/README.md) · [Apache 2.0 许可证](LICENSE)

@@ -61,7 +61,7 @@ class TestCertificates(unittest.TestCase):
             "v0_expected : Equal (1 * 8) 8", "v0_expected : Equal (1 * 8) 4"
         )
         self.assertNotEqual(original, wrong)
-        path.write_text(wrong, encoding="utf-8")
+        path.write_text(wrong, encoding="utf-8", newline="\n")
         result = subprocess.run(
             [*cmd[:-1], str(mutant / "src")],
             text=True,

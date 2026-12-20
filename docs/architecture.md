@@ -1,9 +1,21 @@
 # Triton Guard architecture
 
-A worker or test can check a kernel launch, compare two buffers, or record
-cache metadata. The trace is the interface between the worker and the
-offline checks. A maintainer can inspect it on a CPU with Python 3.10+
-and Triton Guard, without the original framework, model weights or GPU.
+The verification boundary is the [Rattle library](../rattle/src/lib.rt).
+Its contracts specify which arithmetic and history decisions hold for every
+input satisfying their preconditions. [AnTT](proofs.md) also checks concrete
+facts derived from an individual failure. The layers have separate jobs.
+
+| Layer | Input | Result |
+| --- | --- | --- |
+| Capture | Worker metadata or test buffers | Ordered records with stable aliases |
+| Replay and reduction | One recording under its event model | First disagreement and a reduced example |
+| Witness extraction | Reduced records plus the reported finding | Integer arguments and concrete AnTT statements |
+| Verification | Independent recording, regenerated statements and trusted tools | Separate results for reduction, AnTT and compiled Rattle decisions |
+
+Rattle checks the library when building it. A report invokes the compiled
+functions on the witness and control inputs. Python handles instrumentation,
+event interpretation and reduction. Those operations remain outside the
+library proof. See [how to audit a finding](proofs.md) before relying on a report.
 
 ![Three paths from worker observations through JSON Lines to offline CPU checks and a portable Python test](architecture.svg)
 

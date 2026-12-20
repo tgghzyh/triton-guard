@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections.abc import Callable
 from pathlib import Path
@@ -248,11 +249,29 @@ def minimize(
     The budget bounds trial replays of ordered histories. A final replay
     always verifies the reduced witness before any files are written.
     """
-    from . import __version__
-
     if type(budget) is not int or budget < 1:
         raise ValueError("budget must be a positive integer")
     events = _demo(continuity) if path is None else list(read_events(path))
+    reduced, report = _reduce(events, budget, continuity, path is None)
+    _write(Path(out), reduced, report)
+    return report
+
+
+def _recording_digest(events: _Trace) -> str:
+    """Cover even the events that reduction removes, independent of JSON spacing."""
+    digest = hashlib.sha256()
+    for event in events:
+        line = json.dumps(event, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        digest.update(line.encode("ascii"))
+        digest.update(b"\n")
+    return digest.hexdigest()
+
+
+def _reduce(
+    events: _Trace, budget: int, continuity: bool, demo: bool
+) -> tuple[_Trace, _Record]:
+    from . import __version__
+
     command = trace_command(events[0])
     if continuity:
         if command != "replay":
@@ -285,8 +304,9 @@ def minimize(
         raise ValueError("reduction changed the first diagnostic")
     report: _Record = dict(
         version=__version__,
+        recording_sha256=_recording_digest(events),
         command=command,
-        demo=path is None,
+        demo=demo,
         original=first,
         reduced=result,
         events_before=len(events),
@@ -297,5 +317,4 @@ def minimize(
     if command in ("replay", "continuity"):
         report["rows_before"] = sum(len(e["requests"]) for e in events)
         report["rows_after"] = sum(len(e["requests"]) for e in reduced)
-    _write(Path(out), reduced, report)
-    return report
+    return reduced, report

@@ -1,13 +1,47 @@
 # Triton Guard
 
-**Find the first wrong KV cache write, even when the address is in bounds.**
-Check a worker's planned writes, trace page reuse and verify which speculative
-state survived rollback. Turn a failure into a small test another developer
-can run on a CPU.
+**Verify AI inference cache invariants with [Rattle](rattle/README.md).**
+Two requests can use valid addresses and still corrupt each other's KV cache.
+Triton Guard reduces a recorded failure to the relevant events. AnTT checks
+proofs about their addresses and order. Compiled Rattle functions with
+explicit contracts recheck the decisions.
 
 [中文](README.zh-CN.md) · [Quick start](#quick-start) · [Architecture](docs/architecture.md) · [Experiments](docs/evidence.md) · [CI](docs/ci.md) · [Compatibility](docs/compatibility.md) · [Changes](CHANGELOG.md)
 
+[Proof results](docs/results/proofs.txt) · **11 Rattle contracts** · **8 faulty implementations rejected** · [Four cache counterexamples](docs/proofs.md)
+
 ## Quick start
+
+### Check a counterexample from this checkout
+
+In this [three-step trace](examples/prefix-overwrite.jsonl), request `r0`
+pauses, `r1` writes slot 8, then `r0` resumes expecting slots 8 and 9 to be
+intact. Each batch passes its own address check. The cross-step contract
+catches the overlap. Run from the repository root with Python 3.10+.
+These evidence commands require version 1.2 or later.
+
+```sh
+python -m pip install .
+triton-guard minimize examples/prefix-overwrite.jsonl --continuity --out paused
+triton-guard certify --bundle paused --out proof
+triton-guard verify-proof proof --against examples/prefix-overwrite.jsonl --json
+```
+
+This CPU check reproduces the reduction and rebuilds the evidence.
+Expect `original: matched`, `antt: not_run`, `rattle: not_run` and
+`full_check: false`. For formal verification, [build the pinned tools](docs/proofs.md#run-the-formal-checks)
+and require all three checks.
+
+```sh
+triton-guard verify-proof proof --against examples/prefix-overwrite.jsonl \
+  --antt "$ANTT_BIN" --rattle "$RATTLE_BIN" --require-formal --json
+```
+
+A passing result establishes the reported conflict under the
+[recording assumptions](docs/proofs.md#what-the-result-means).
+Actual device stores and the model's output need separate observations.
+
+### Replay a late write with the published package
 
 Use Python 3.10+ in a virtual environment. The core checks need no GPU,
 model weights or third-party runtime dependencies.
@@ -35,8 +69,7 @@ reported failure and reads only `report.json` and `trace.jsonl`.
 ## Replay a real vLLM run
 
 Version 1.1 includes two recordings from Qwen3-0.6B on one NVIDIA A10.
-To try this checkout before the next release, run `python -m pip install .`
-at the repository root. The following command then works from any directory.
+The following command works from any directory after installation.
 
 ```sh
 triton-guard audit-run --example boundary
@@ -148,11 +181,10 @@ all verification outputs matched. The old kernel still wrote request B's state
 into request A's spare slots. Reusing the cache gave **0 instead of 108** in
 one output channel. Run `triton-guard demo` for [seven before/after pairs](docs/cases.md).
 
-The optional [Rattle implementation](rattle/README.md) checks seven
-arithmetic contracts. Four deliberate errors failed verification. The
-[compiled comparison](docs/results/rattle.txt) covers offsets, signed widths,
-physical slots and copy decisions. Its proofs apply to those functions
-under their stated assumptions.
+The [Rattle library](rattle/src/lib.rt) gives preconditions and
+postconditions for row offsets, physical slots, prefix conflicts and state
+copies. See [proof checks](docs/proof-ci.md) for the deliberate errors
+used to test the checker.
 
 ## Contribute
 

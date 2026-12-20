@@ -1,0 +1,51 @@
+Triton Guard 1.2 evidence checks
+Toolchain revision 3237c1496bb7566637d2bacf51c67d8c984d4e56
+Local x86-64 Linux tools with a Python 3.12 host
+
+Rattle library
+  rattle/src/lib.rt SHA-256
+  62a960ca23e777b6ed46a8b3108780d3e3e734ab60ad73c863e94998e27b4bcd
+  11 contracts passed the contracts, theorem and typing stages.
+  Each of the 8 one-line mutations from rattle/check.sh was rejected
+  at the named function's return goal.
+    row_one_matches, product_fits, physical_slot, prefix_overlap,
+    prefix_conflict, same_slot, generation_matches, copy_matches
+  For prefix_conflict, replacing previous >= write_step with a strict
+  comparison incorrectly permits a write at the previous step.
+  This check used the compiler stages directly with the pinned core
+  contracts and logic. It did not rebuild the full Bazel workspace.
+
+AnTT check --no-cache                           admitted  rejected  holes
+General arithmetic and interval declarations         9         0      0
+Bundled layout declarations                         142        0      0
+Prefix overwrite                                     20        0      0
+Historical page change                                9        0      0
+Delayed write                                         6        0      0
+Stale speculative copy                               10        0      0
+
+Counts include helper declarations. Four deliberately false general
+claims, one false layout goal and one false goal per cache finding
+all failed on the named claim. See ci/check_proofs.py.
+
+The compiled Rattle driver matched 62 comparisons in replay/compare.py
+  14 layout cases, 4 width boundaries, 6 slots, 6 state copies,
+  8 prefix intersections, 6 page comparisons, 5 generation decisions,
+  13 combined prefix conflict decisions.
+
+For each of the four recorded failures, verify-proof --require-formal
+reported matched evidence, matched original, passed AnTT, passed Rattle.
+The replay build used the compiler's unproved mode for execution only.
+The library proof above is separate from the driver. For a fresh
+Bazel build run rattle/check.sh and rattle/replay.sh as in docs/proofs.md.
+
+Controls
+- A10 boundary capture, two batches copied. Replacing historical page 2
+  with 7 for r2 preserved current writes. Evidence for the modified
+  recording passed. The original recording did not match.
+- SGLang Mamba CPU interpreter, controlled stale snapshot injection.
+  Slot 10, generation 7 instead of 8. Next component 20 instead of 52.
+  The stale copy matched the evidence. The current copy passed inspection
+  and did not match the stale finding.
+
+The mutations are intentional. Neither control reports a production bug.
+See docs/proofs.md for assumptions, tool versions and reproduction steps.

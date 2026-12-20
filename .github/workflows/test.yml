@@ -53,6 +53,12 @@ jobs:
       - run: triton-guard audit-run --example boundary --json
       - run: triton-guard minimize --continuity --out resumed
       - run: triton-guard verify resumed
+      - name: Reconstruct the evidence from a separate recording
+        run: |
+          triton-guard certify --bundle resumed --out proof
+          triton-guard verify-proof proof --against examples/prefix-overwrite.jsonl --json > status.json
+          python -c "import json; r = json.load(open('status.json')); assert r['ok'] and not r['full_check'] and r['original'] == 'matched' and r['antt'] == r['rattle'] == 'not_run'"
+          python examples/prove_remap.py --out remap
       - run: python -B -S resumed/test_repro.py
       - run: triton-guard minimize examples/vllm-trace.jsonl --out repro
       - run: triton-guard verify repro

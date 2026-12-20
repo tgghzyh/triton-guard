@@ -4,7 +4,14 @@ import subprocess
 import sys
 from pathlib import Path
 
-from triton_guard import check_layout, check_paged_kv, check_rollback, check_speculative
+from triton_guard import (
+    check_continuity,
+    check_layout,
+    check_lifetime,
+    check_paged_kv,
+    check_rollback,
+    check_speculative,
+)
 from triton_guard.cli import _cases, _records
 
 
@@ -121,6 +128,113 @@ def compare_copies(binary: Path) -> None:
     print(f"Matched {len(cases)} speculative copy decisions")
 
 
+def decision(binary: Path, name: str, expected: bool, *args: int) -> None:
+    run = subprocess.run(
+        [binary, name, *map(str, args)],
+        check=True,
+        text=True,
+        stdout=subprocess.PIPE,
+        timeout=30,
+    )
+    if run.stdout.strip() != str(expected).lower():
+        raise ValueError(f"{name} {args}: got {run.stdout!r}, expected {expected}")
+
+
+def compare_conflicts(binary: Path) -> None:
+    # The first row matches examples/prefix-overwrite.jsonl. Vary each
+    # input to the decision independently, including both timing boundaries.
+    m = 2**32 - 1
+    cases = [
+        (4, 0, 1, 2, 2, 2, 2, 0, 1, 0, 1, 2),
+        (4, 1, 4, 2, 2, 2, 2, 1, 0, 3, 7, 9),
+        (m, m - 1, m, m, m, m, m, m, 0, m - 2, m - 1, m),
+        (4, 2, 3, 2, 2, 2, 2, 0, 1, 0, 1, 2),
+        (4, 0, 1, 0, 2, 2, 2, 0, 1, 0, 1, 2),
+        (4, 0, 1, 2, 5, 2, 2, 0, 1, 0, 1, 2),
+        (4, 0, 1, 2, 2, 5, 2, 0, 1, 0, 1, 2),
+        (4, 0, 1, 2, 2, 2, 5, 0, 1, 0, 1, 2),
+        (4, 0, 1, 2, 2, 2, 2, 0, 0, 0, 1, 2),
+        (4, 0, 1, 2, 2, 2, 2, 0, 1, 1, 1, 2),
+        (4, 0, 1, 2, 2, 2, 2, 0, 1, 0, 2, 2),
+        (4, 0, 1, 2, 2, 2, 2, 0, 1, 2, 1, 3),
+        (4, 0, 1, 2, 2, 2, 2, 0, 1, 0, 3, 2),
+    ]
+    for args in cases:
+        size, start, stop, count, old, page, new, owner, writer, prev, step, end = args
+        # Enumerate only the small write, without allocating the prefix.
+        prior = range(old * size, old * size + count)
+        resumed = range(new * size, new * size + count)
+        written = range(page * size + start, page * size + stop)
+        hit = (
+            owner != writer
+            and prev < step < end
+            and any(slot in prior and slot in resumed for slot in written)
+        )
+        decision(binary, "conflict", hit, *args)
+    print(f"Matched {len(cases)} combined prefix conflict decisions")
+
+
+def compare_history(binary: Path) -> None:
+    # Keep every actual write range small, even at the u32 limit.
+    limit = 2**32 - 1
+    writes = [
+        (4, 0, 1, 2),
+        (4, 2, 3, 2),
+        (4, 1, 4, 2),
+        (4, 3, 4, 1),
+        (1, 0, 1, 0),
+        (1, 0, 1, 1),
+        (limit, limit - 1, limit, limit),
+        (limit, limit - 1, limit, limit - 1),
+    ]
+    for capacity, start, stop, cached in writes:
+        hit = any(i in range(cached) for i in range(start, stop))
+        decision(binary, "overlap", hit, capacity, start, stop, cached)
+    print(f"Matched {len(writes)} prefix intersections")
+
+    pages = [
+        (2, 2, 4, 0),
+        (2, 5, 4, 0),
+        (5, 2, 4, 3),
+        (0, 0, 1, 0),
+        (limit, limit, limit, limit - 1),
+        (limit, limit - 1, limit, limit - 1),
+    ]
+    for prior, current, capacity, offset in pages:
+        # Observe the same sequence twice without any further writes.
+        batch = dict(
+            version=1,
+            requests=["r0"],
+            block_size=capacity,
+            num_blocks=max(prior, current) + 1,
+            prefix_lengths=[offset + 1],
+            lengths=[offset + 1],
+            slot_mapping=[],
+        )
+        result = check_continuity(
+            [
+                dict(**batch, step=0, block_table=[[prior]]),
+                dict(**batch, step=1, block_table=[[current]]),
+            ]
+        )
+        if result.kind not in ("page_changed", "ok"):
+            raise ValueError(str(result))
+        decision(binary, "page", result.ok, prior, current, capacity, offset)
+    print(f"Matched {len(pages)} historical page comparisons")
+
+    stamps = [(0, 0), (1, 2), (2, 1), (limit - 1, limit), (limit, limit)]
+    for producer, current in stamps:
+        event = dict(request="r0", block=2)
+        lifetime = check_lifetime(
+            [
+                dict(**event, step=0, op="alloc", generation=current),
+                dict(**event, step=1, op="write", generation=producer),
+            ]
+        )
+        decision(binary, "generation", lifetime.ok, producer, current)
+    print(f"Matched {len(stamps)} generation comparisons")
+
+
 def main(binary: Path, path: str | None = None) -> None:
     if path is not None:
         count = 0
@@ -150,6 +264,8 @@ def main(binary: Path, path: str | None = None) -> None:
     print("Matched 4 width controls")
     compare_slots(binary)
     compare_copies(binary)
+    compare_history(binary)
+    compare_conflicts(binary)
 
 
 if __name__ == "__main__":

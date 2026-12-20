@@ -1,10 +1,62 @@
-//! Trusted fixture driver. Arguments are rows, active, stride, pitch, bits.
+//! Trusted fixture driver for layouts, KV prefixes, pages and copies.
 //! The library has functional contracts. This driver has no output contract.
 
 #[unconfined]
 fn main() {
     let mut args = std::env::args().skip(1);
     let first = args.next().unwrap();
+    if first.as_str() == "conflict" {
+        let capacity: u32 = args.next().unwrap().parse().unwrap();
+        let start: u32 = args.next().unwrap().parse().unwrap();
+        let stop: u32 = args.next().unwrap().parse().unwrap();
+        let cached: u32 = args.next().unwrap().parse().unwrap();
+        let old_page: u32 = args.next().unwrap().parse().unwrap();
+        let writer_page: u32 = args.next().unwrap().parse().unwrap();
+        let resumed_page: u32 = args.next().unwrap().parse().unwrap();
+        let owner: u32 = args.next().unwrap().parse().unwrap();
+        let writer: u32 = args.next().unwrap().parse().unwrap();
+        let previous: u32 = args.next().unwrap().parse().unwrap();
+        let write_step: u32 = args.next().unwrap().parse().unwrap();
+        let resume_step: u32 = args.next().unwrap().parse().unwrap();
+        assert!(start < stop);
+        assert!(stop <= capacity);
+        assert!(cached <= capacity);
+        let conflict = rowguard::prefix_conflict(
+            capacity, start, stop, cached, old_page, writer_page, resumed_page,
+            owner, writer, previous, write_step, resume_step
+        );
+        println!("{conflict}");
+        return;
+    }
+    if first.as_str() == "overlap" {
+        let capacity: u32 = args.next().unwrap().parse().unwrap();
+        let start: u32 = args.next().unwrap().parse().unwrap();
+        let stop: u32 = args.next().unwrap().parse().unwrap();
+        let cached: u32 = args.next().unwrap().parse().unwrap();
+        assert!(start < stop);
+        assert!(stop <= capacity);
+        assert!(cached <= capacity);
+        let overlaps = rowguard::prefix_overlap(capacity, start, stop, cached);
+        println!("{overlaps}");
+        return;
+    }
+    if first.as_str() == "page" {
+        let prior: u32 = args.next().unwrap().parse().unwrap();
+        let current: u32 = args.next().unwrap().parse().unwrap();
+        let capacity: u32 = args.next().unwrap().parse().unwrap();
+        let offset: u32 = args.next().unwrap().parse().unwrap();
+        assert!(offset < capacity);
+        let same = rowguard::same_slot(prior, current, capacity, offset);
+        println!("{same}");
+        return;
+    }
+    if first.as_str() == "generation" {
+        let producer: u32 = args.next().unwrap().parse().unwrap();
+        let current: u32 = args.next().unwrap().parse().unwrap();
+        let same = rowguard::generation_matches(producer, current);
+        println!("{same}");
+        return;
+    }
     if first.as_str() == "copy" {
         let row: u32 = args.next().unwrap().parse().unwrap();
         let capacity: u32 = args.next().unwrap().parse().unwrap();

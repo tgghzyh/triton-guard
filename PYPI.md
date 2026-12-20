@@ -1,8 +1,8 @@
 # Triton Guard
 
-Find a KV cache write that lands in the wrong slot even when the address
-is in bounds. Check a worker's planned writes, track page reuse and turn a
-failure into a small test another developer can run on a CPU.
+Verify AI inference cache invariants with [Rattle and AnTT](https://github.com/tgghzyh/triton-guard/blob/main/docs/proofs.md).
+Reduce a recorded failure to a few events and check whether a valid slot
+was reused by the wrong request or held an earlier speculative state.
 
 [中文指南](https://github.com/tgghzyh/triton-guard/blob/main/README.zh-CN.md) · [Architecture](https://github.com/tgghzyh/triton-guard/blob/main/docs/architecture.md) · [Experiments](https://github.com/tgghzyh/triton-guard/blob/main/docs/evidence.md)
 
@@ -26,6 +26,19 @@ Request `r0` scheduled a write to block 5. Another request owned that
 block by the time the write completed. The reduced report keeps four of
 six events. Use `verify` to confirm a recorded failure and
 `triton-guard inspect trace.jsonl` to check a fresh recording after a fix.
+
+## Check the evidence
+
+```sh
+triton-guard certify --bundle late-write --out write-proof
+triton-guard verify-proof write-proof --json
+```
+
+Python rebuilds the evidence. A result with `full_check: false` is partial.
+For a formal check, supply a separate recording and trusted tools with
+`--against`, `--antt`, `--rattle` and `--require-formal`.
+The [build instructions](https://github.com/tgghzyh/triton-guard/blob/main/rattle/README.md)
+cover the pinned compiler and checker. The wheel contains no compiler.
 
 ## Follow a paused request
 

@@ -1,4 +1,20 @@
-# Row stride contracts in Rattle
+# Rattle contracts for tensor layouts and KV histories
+
+The [prefix overwrite example](../examples/prefix-overwrite.jsonl) has
+three batches. Each one passes in isolation. Request `r0` initially uses
+positions 0 and 1 on page 2. While it pauses, request `r1` targets slot 8.
+With four slots per page, that write starts at offset 0 on the same
+page. When `r0` resumes, it still expects both positions. Checking the
+overlap within a page needs only the start and exclusive end of the
+write and the cached length. The `prefix_conflict` contract combines this
+interval test with the physical pages, request identities and step order.
+
+Try the [Python check](../docs/continuity.md) first. The [standalone
+theorems](#check-the-mathematical-statement-first) state the interval
+and address properties. The [Rattle driver](#check-a-single-history-decision)
+lets you compare individual decisions with a compiled implementation.
+
+## Contracts
 
 The [Triton example](../examples/README.md) has two live steps in a row
 with four storage slots. The second request should start at element 4.
@@ -6,7 +22,8 @@ A kernel that uses the live width as its pitch starts it at element 2.
 Both addresses fit in memory, so a bounds check alone misses the error.
 
 This small [Rattle](https://github.com/anthropics/rattle) library states
-seven contracts for address arithmetic and snapshot selection. Layout offsets count **elements**.
+eleven contracts for address arithmetic, page history and snapshot selection.
+Layout offsets count **elements**.
 Rows start at zero, the innermost stride is one and dimensions are `u32`.
 Here `stride` is the physical distance between row starts and `pitch` is
 the distance the kernel uses.
@@ -19,6 +36,10 @@ the distance the kernel uses.
 | `wide_product` | Any `u32` row and pitch | Computes their exact product by widening to `u64` first. |
 | `product_fits` | A `u64` product and width 32 or 64 | Accepts exactly the products below the corresponding signed limit. |
 | `physical_slot` | A physical block, capacity and offset in `u32`, with offset below capacity | Computes the exact flattened slot in `u64` and keeps it within this block. |
+| `prefix_overlap` | One physical page, `start < stop <= capacity`, `cached <= capacity` | A nonempty write to `[start, stop)` hits the prefix `[0, cached)` exactly when `start < cached`. |
+| `prefix_conflict` | Same interval bounds, consistent alias encoding and page coordinates from one pool | Accepts exactly the overlapping writes by another alias on the same physical page strictly between observations of the owner. |
+| `same_slot` | An offset present in both pages with the same capacity | Compares the two physical addresses and accepts an unchanged page. |
+| `generation_matches` | A producer generation and a current generation supplied by the caller | Accepts exactly the current generation. |
 | `copy_matches` | The final accepted node is known and below capacity | Accepts a copy exactly when both its physical slot and producer generation match. |
 
 The row-1 witness is useful because row 0 starts at zero for any pitch.
@@ -36,6 +57,18 @@ the agreement at `(1, 0)`. The converse substitutes equal pitches into
 the two formulas at an arbitrary coordinate. This theorem uses natural
 numbers with no machine overflow, independently of the Rattle functions.
 
+Three more results describe the arithmetic used in [continuity](../docs/continuity.md)
+and [lifetime](../docs/lifetime.md) checks.
+
+* `overlap_iff` shows that any shared offset implies `start < cached`.
+  Conversely, given that inequality, `start` itself is a witness. The
+  strict bound matters when the write starts exactly at the prefix end.
+* `stable_page` preserves the address of every in-range offset under
+  equality of the pages and a fixed capacity. Apply this separately to
+  each historical page.
+* `stale_generation` rules out equality between an earlier generation
+  and the current one, even when an allocation reuses an address.
+
 Build only [AnTT](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/antt/README.md#getting-started)
 for this check. Use Rustup and a C compiler on x86-64 Linux. From the
 Triton Guard root, choose a fresh sibling directory for the checkout.
@@ -47,9 +80,11 @@ git -C ../anthropics-rattle checkout --detach 3237c1496bb7566637d2bacf51c67d8c98
 bash rattle/theory/check.sh ../anthropics-rattle/antt/target/release/antt
 ```
 
-The script runs `antt check --no-cache rattle/theory/src` and then checks a copy
-with an extra, false claim that agreement on row 0 forces equal pitches.
-It requires AnTT to reject this claim. The project needs only AnTT's
+The script runs `antt check --no-cache rattle/theory/src` and then checks
+four separate copies containing false claims. These treat equal row-zero
+offsets as equal pitches, count touching intervals as overlapping, equate
+slots on pages 2 and 5, or accept an older generation. Each check must
+reject the specific claim. The project needs only AnTT's
 native natural-number extension. No Rattle bootstrap, GPU or additional
 mathematical library is required.
 
@@ -98,16 +133,20 @@ bash rattle/check.sh ../anthropics-rattle
 
 For later runs only the last command is needed. The script copies the
 library into a temporary package in the writable Rattle checkout. It
-builds the library with proofs enabled, then tests four independent changes
+builds the library with proofs enabled, then tests eight independent changes
 to the copy. Replacing `pitch == stride` with `pitch == active` accepts
 the packed pitch. Replacing `product < 2147483648` with `product <= 2147483648`
 accepts the first overflowing i32 product. Dropping the within-block offset
 selects the first slot for every token. Testing only for future generations
-allows old snapshots to pass. The script requires a return-goal
+allows old snapshots to pass. The other four changes include the end
+of the cached prefix, allow a write in the owner's previous step, compare
+a historical page with itself after a remap, or accept a producer older
+than the current allocation. The script requires a return-goal
 failure for the corresponding function in each build. A compiler crash or
 an unrelated build error fails the check. Check the script's exit code for
 the combined result. The [selected output](../docs/results/rattle.txt)
-includes all four expected rejections.
+records the original four rejections. Both build scripts default to two
+Bazel jobs. Set `RATTLE_JOBS` to select a different limit.
 
 ## Replay the fixtures with a Rattle executable
 
@@ -146,6 +185,14 @@ They cover current, stale and future sources, a discarded node, a different
 row and the largest `u32` row. The proof assumes the caller supplies the
 actual producer tag and the selected node.
 
+The history checks cover eight write intervals, six page comparisons
+and five generation pairs. The comparator enumerates the written offsets
+for the overlap tests and runs the Python history checkers for page and
+generation decisions. Thirteen more cases compare the combined conflict
+decision against an enumeration of physical writes. These inputs include
+empty and full prefixes, touching intervals, remapped pages, same-alias
+writes, equal or reversed steps and the largest `u32`.
+
 The default run also checks the last safe row and the first overflowing
 row for two pitches, 1 with signed 32 bits and 2³² − 1 with signed 64 bits.
 No tensor allocation is needed. Custom inputs use the same JSON Lines
@@ -155,6 +202,53 @@ must cover the live width. For strides above the signed i32 maximum the
 driver uses `wide_product` to obtain the start of row 1. The parser,
 printed output, Python classification and mapping to the kernels have no
 functional proof. This replay tests agreement on a finite corpus.
+
+## Check a single history decision
+
+To keep a copy of the executable, provide a fresh **absolute** path before
+running the replay script. Use a trusted compiler checkout in an isolated
+Linux environment.
+
+```sh
+TRITON_GUARD_REPLAY_OUT="$PWD/kv-replay" bash rattle/replay.sh ../anthropics-rattle
+./kv-replay conflict 4 0 1 2 2 2 2 0 1 0 1 2  # true, the paused request example
+./kv-replay conflict 4 0 1 2 2 5 2 0 1 0 1 2  # false, the writer uses page 5
+./kv-replay overlap 4 0 1 2  # true, write to offset 0
+./kv-replay overlap 4 2 3 2  # false, write immediately after the prefix
+./kv-replay page 2 5 4 0     # false, slot 8 vs slot 20
+./kv-replay generation 1 2   # false, older producer
+```
+
+Pass the indicated arguments as unsigned decimal integers in `u32` range.
+The last argument of `copy` uses `u64`. Use validated inputs. A parser
+failure or failed precondition can abort the driver. Check the process
+exit code and treat a failed invocation as unavailable evidence.
+
+| Arguments | One line of stdout |
+| --- | --- |
+| `conflict capacity start stop cached old_page writer_page resumed_page owner writer previous write resume` | `true` if all five conditions below hold, `false` otherwise. |
+| `overlap capacity start stop cached` | `true` if the write intersects the prefix, `false` otherwise. |
+| `page prior current capacity offset` | `true` if the old and new slot agree, `false` otherwise. |
+| `generation producer current` | `true` if the generations agree, `false` otherwise. |
+| `slot block capacity offset` | The flattened slot in decimal. |
+| `copy row capacity node current source slot` | `true` if both slot and producer match, `false` otherwise. |
+
+The [combined contract](src/lib.rt) proves both directions. For every
+valid input, `true` implies all five conditions hold. Conversely, any
+valid input satisfying all five yields `true`.
+
+1. `old_page == writer_page`
+2. `old_page == resumed_page`
+3. `owner != writer`
+4. `previous < write < resume`
+5. `start < cached`, using the `prefix_overlap` contract
+
+The caller must associate the old and resumed observations with the same
+request and logical block, supply a faithful one-to-one encoding of
+request aliases, and establish that the prefix was retained. Check each
+page separately if the append spans multiple pages. The combined check
+only covers the supplied observations. A page reused after a request
+finishes may be legal.
 
 ## Scope
 

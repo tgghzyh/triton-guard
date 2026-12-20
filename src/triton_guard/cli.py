@@ -17,6 +17,7 @@ from .inspection import TRACE_CHECKERS, inspect_trace
 from .layout import check_layout
 from .paged import check_paged_kv
 from .perf import compare_performance
+from .proof import export_proof, verify_proof
 from .repro import minimize
 from .run import audit_run
 from .speculative import check_speculative
@@ -247,12 +248,35 @@ def main(argv: list[str] | None = None) -> int:
     cert = commands.add_parser(
         "certify", help="Generate AnTT proof obligations for offline checking"
     )
-    cert.add_argument(
+    inputs = cert.add_mutually_exclusive_group()
+    inputs.add_argument(
         "path",
         nargs="?",
         help="JSON Lines path or - for stdin. Defaults to all demo pairs.",
     )
+    inputs.add_argument(
+        "--bundle", type=Path, help="Reduced cache failure from minimize"
+    )
     cert.add_argument("--out", type=Path, required=True, help="New output directory")
+    proof = commands.add_parser(
+        "verify-proof", help="Rebuild evidence and optionally run trusted proof tools"
+    )
+    proof.add_argument("directory", type=Path)
+    proof.add_argument(
+        "--against", type=Path, help="Repeat reduction on the original recording"
+    )
+    proof.add_argument(
+        "--antt", type=Path, help="Absolute path to the trusted AnTT checker"
+    )
+    proof.add_argument(
+        "--rattle", type=Path, help="Absolute path to the compiled Rattle replay driver"
+    )
+    proof.add_argument("--json", action="store_true")
+    proof.add_argument(
+        "--require-formal",
+        action="store_true",
+        help="Require the original recording, AnTT proofs and compiled Rattle decisions",
+    )
     perf = commands.add_parser(
         "perf", help="Compare paired inference measurements or CPU layout reports"
     )
@@ -280,6 +304,18 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "demo":
             return _demo(args)
+        if args.command == "verify-proof":
+            if args.require_formal and not (args.against and args.antt and args.rattle):
+                parser.error("--require-formal needs --against, --antt and --rattle")
+            proof_result = verify_proof(
+                args.directory, antt=args.antt, rattle=args.rattle, against=args.against
+            )
+            print(json.dumps(proof_result.as_dict()) if args.json else proof_result)
+            return int(
+                not (
+                    proof_result.full_check if args.require_formal else proof_result.ok
+                )
+            )
         if args.command in ("continuity", "audit-run"):
             report = (
                 check_continuity(read_events(args.path))
@@ -319,6 +355,10 @@ def main(argv: list[str] | None = None) -> int:
         if args.command in checks:
             return _batch(args.path, checks[args.command][0])
         if args.command == "certify":
+            if args.bundle is not None:
+                finding = export_proof(args.bundle, args.out)
+                print(f"Wrote {finding} evidence to {args.out}. Formal checks pending.")
+                return 0
             records = (
                 list(_records(args.path))
                 if args.path

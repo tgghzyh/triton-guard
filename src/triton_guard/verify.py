@@ -233,6 +233,11 @@ def _validate(report: Any) -> None:
         raise ValueError("expected command replay, continuity, lifetime or rollback")
     batches = command in ("replay", "continuity")
     fields = _FIELDS | {"rows_before", "rows_after"} if batches else _FIELDS
+    if "recording_sha256" in report:
+        fields = fields | {"recording_sha256"}
+        digest = report["recording_sha256"]
+        if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+            raise ValueError("invalid recording digest")
     if report.keys() != fields:
         raise ValueError("missing or unexpected report fields")
     version = report["version"]

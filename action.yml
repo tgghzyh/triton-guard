@@ -10,6 +10,15 @@ inputs:
   speculative:
     description: JSON Lines containing speculative state copies
     required: false
+  replay:
+    description: One JSON Lines batch trace captured by TraceWriter
+    required: false
+  lifetime:
+    description: One JSON Lines trace of KV page allocation and use
+    required: false
+  rollback:
+    description: One JSON Lines trace of speculative rounds and their state copies
+    required: false
   baseline:
     description: Reference measurements in JSON
     required: false
@@ -29,6 +38,9 @@ runs:
         TG_LAYOUTS: ${{ inputs.layouts }}
         TG_PAGED: ${{ inputs.paged }}
         TG_SPECULATIVE: ${{ inputs.speculative }}
+        TG_REPLAY: ${{ inputs.replay }}
+        TG_LIFETIME: ${{ inputs.lifetime }}
+        TG_ROLLBACK: ${{ inputs.rollback }}
         TG_BASELINE: ${{ inputs.baseline }}
         TG_CANDIDATE: ${{ inputs.candidate }}
         TG_THRESHOLD: ${{ inputs.max-regression-pct }}

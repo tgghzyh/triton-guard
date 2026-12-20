@@ -16,6 +16,7 @@ from .layout import check_layout
 from .lifetime import check_lifetime
 from .paged import check_paged_kv
 from .perf import compare_performance
+from .repro import minimize
 from .rollback import check_rollback
 from .speculative import check_speculative
 from .trace import read_events, replay
@@ -145,6 +146,22 @@ def main(argv: list[str] | None = None) -> int:
     demo = commands.add_parser("demo", help="Replay reduced SGLang and vLLM cases")
     demo.add_argument("case", nargs="?", help="One case ID, e.g. sglang-51164")
     demo.add_argument("--json", action="store_true")
+    reduce = commands.add_parser(
+        "minimize", help="Export a smaller, standalone CPU test for a failing trace"
+    )
+    reduce.add_argument(
+        "path",
+        nargs="?",
+        help="Batch, lifetime or rollback JSON Lines, - for stdin, omit for a demo",
+    )
+    reduce.add_argument("--out", required=True, help="New directory for the test")
+    reduce.add_argument(
+        "--budget",
+        type=int,
+        default=256,
+        help="Max trial replays of a history (default 256)",
+    )
+    reduce.add_argument("--json", action="store_true")
     check = commands.add_parser("check", help="Check a single view, in elements")
     for field, label in (
         ("rows", "Number of live rows"),
@@ -221,6 +238,20 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "demo":
             return _demo(args)
+        if args.command == "minimize":
+            info = minimize(args.path, args.out, budget=args.budget)
+            if args.json:
+                print(json.dumps(info))
+            else:
+                print(
+                    f"{info['reduced']['kind']}  {info['events_before']} -> {info['events_after']} records"
+                )
+                if info["limit_reached"]:
+                    print(
+                        "Trial budget exhausted. The exported trace still reproduces the failure."
+                    )
+                print(f'Run python -B -S "{Path(args.out) / "test_repro.py"}"')
+            return 0
         if args.command == "perf":
             return _perf(args)
         if args.command in traces:

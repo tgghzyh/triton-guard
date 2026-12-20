@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "triton-guard"
 dynamic = ["version"]
-description = "Check inference kernel row offsets against strided tensor views before launch"
+description = "Check inference kernel layouts, KV page reuse and speculative state copies. Replay failures offline."
 readme = "README.md"
 requires-python = ">=3.10"
 license = "Apache-2.0"
@@ -30,6 +30,9 @@ path = "src/triton_guard/__init__.py"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/triton_guard"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"LICENSE" = "triton_guard/_license.txt"
 
 [tool.hatch.build.targets.sdist]
 include = ["/src", "/tests", "/docs", "/examples", "/rattle", "/benchmarks", "/ci", "/action.yml", "/README*.md", "/CONTRIBUTING.md", "/CHANGELOG.md", "/LICENSE", "/pyproject.toml"]

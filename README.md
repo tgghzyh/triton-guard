@@ -1,8 +1,9 @@
 # Triton Guard
 
 **Catch inference bugs that survive a bounds check.** Check Triton launches,
-paged KV writes and speculative state copies. Reproduce seven small SGLang
-and vLLM regressions on a laptop. Use the optional [Rattle implementation](rattle/README.md)
+paged KV writes and speculative state copies. Turn a failing trace into a
+[standalone CPU test](docs/reproduce.md) or replay seven historical SGLang
+and vLLM regressions. Use the optional [Rattle implementation](rattle/README.md)
 to verify the address arithmetic independently.
 
 [中文](README.zh-CN.md) · [Quick start](#try-a-regression) · [Case studies](docs/cases.md) · [Experiments](docs/evidence.md) · [GitHub Actions](docs/ci.md) · [Changes](CHANGELOG.md)
@@ -24,6 +25,26 @@ Both layouts above pass an allocation bounds check.
 This is a sequential, deterministic operator test on an NVIDIA A10.
 See [all 16 runs](docs/evidence.md#sglang-mamba-on-cuda) for FP32, BF16,
 sequential and tree verification. The numbers are operator values.
+
+## Send a maintainer one failing request
+
+With Python 3.10+ in a checkout, try the [vLLM example](docs/vllm.md).
+Its test harness deliberately substitutes a stale slot.
+
+```sh
+python -m pip install .
+triton-guard minimize examples/vllm-trace.jsonl --out repro
+python -B -S repro/test_repro.py
+```
+
+Two batches with four request rows shrink to one row. At step 1, request
+`r1` should write to slot **12** but points to **16**. Send the reviewed
+directory to a maintainer. They can run the last command with Python alone.
+A passing test confirms that the diagnostic was reproduced.
+
+For your own workload, [capture a supported worker](docs/vllm.md) or supply
+[page events](docs/lifetime.md) or [speculative rounds](docs/rollback.md).
+The recording step requires access to the worker or scheduler.
 
 ## What runs where
 

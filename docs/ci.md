@@ -30,16 +30,39 @@ jobs:
           layouts: reports/layouts.jsonl
           paged: reports/paged.jsonl
           speculative: reports/speculative.jsonl
+          replay: reports/captured-batches.jsonl
+          lifetime: reports/kv-pages.jsonl
+          rollback: reports/speculative-rounds.jsonl
           baseline: reports/baseline.json
           candidate: reports/candidate.json
           max-regression-pct: "5"
 ```
 
 Keep just the inputs you need. Performance comparison takes both reports.
-Each trace must have at least one record. A mismatch fails the step after
-the checks finish. A missing file or invalid input stops the run with
-exit code 2. Logs show up to ten mismatches per trace. The workflow summary
-includes counts only. Use anonymous case names and avoid sensitive data.
+Every JSON Lines file must contain at least one record. The workflow
+summary includes counts only. Use anonymous case names and avoid
+sensitive data.
+
+## Choose a check
+
+| Inputs | Unit counted in the job summary | Diagnostics in the log |
+| --- | --- | --- |
+| `layouts`, `paged`, `speculative` | One independent record per line | Up to ten mismatches per file |
+| [`replay`](vllm.md) | One captured batch trace from `TraceWriter` | First failing step, request and KV mapping |
+| [`lifetime`](lifetime.md) | One ordered KV page history | First ownership or generation conflict |
+| [`rollback`](rollback.md) | One ordered history of speculative rounds | First invalid resolution or state copy |
+| `baseline` and `candidate` | One comparison per metric | All metric results |
+
+For example, use `paged` to check a standalone block table and its
+slot mapping. Use `lifetime` to catch a write issued for a previous
+allocation of that same page. Preserve event order within each trace.
+Reproduce the action locally with `triton-guard lifetime reports/kv-pages.jsonl`
+or the corresponding `replay` or `rollback` subcommand.
+
+A mismatch fails the step with exit code 1 after all checks finish.
+An incomplete trace is counted separately and returns 2, even if another
+check found a mismatch. A missing file or malformed input stops the run
+immediately with exit code 2.
 
 See [layout records](../examples/views.jsonl), [paged KV](paged.md),
 [speculative copies](speculative.md) and [performance](performance.md).

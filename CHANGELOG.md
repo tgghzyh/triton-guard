@@ -1,5 +1,11 @@
 # Changes
 
+## 0.8.0
+
+- Reduce failing batch, page and speculative traces into standalone Python tests with the original and reduced diagnostics.
+- Add optional replay, lifetime and rollback checks to the GitHub Action.
+- Run the standalone example without site packages in the wheel test workflow.
+
 ## 0.7.0
 
 - Check speculative copies across rounds and report stale snapshots at the correct physical slot.

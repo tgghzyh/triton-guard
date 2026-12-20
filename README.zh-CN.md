@@ -16,6 +16,20 @@
 
 [完整实验记录](docs/evidence.md#sglang-mamba-on-cuda)包含 FP32、BF16、顺序验证和树形验证。表中数值来自确定性输入下的单个算子，不能据此推断模型准确率或服务吞吐量。
 
+## 如何把一个失败请求交给维护者复现
+
+在仓库根目录使用 Python 3.10 或更新版本。这个 [vLLM 示例](docs/vllm.md)在 CPU 测试中故意传入了一个旧槽位。
+
+```sh
+python -m pip install .
+triton-guard minimize examples/vllm-trace.jsonl --out repro
+python -B -S repro/test_repro.py
+```
+
+两批共四行请求缩减为一行。第 1 步的请求 `r1` 应写到槽位 **12**，实际指向 **16**。检查目录内容后，把整个 `repro` 目录交给维护者。对方只需要 Python 就能运行最后一条命令。测试通过表示成功复现同一个错误。
+
+处理自己的问题时，需要在工作进程中[采集 vLLM 元数据](docs/vllm.md)，或记录[页面操作](docs/lifetime.md)、[投机解码轮次](docs/rollback.md)。分享前请复核长度、页号和访问顺序等信息。详见[复现指南](docs/reproduce.md)。
+
 ## 谁会用，Rattle 做了什么
 
 | 开发场景 | 用法 |

@@ -15,3 +15,5 @@ htmlcov/
 # Certificate directories from the README may contain local view metadata.
 /views/
 /my-views/
+/trace.jsonl
+/reproducer/

@@ -31,6 +31,7 @@ sequential and tree verification. The numbers are operator values.
 | --- | --- | --- |
 | Before a kernel launch | Python [`GuardedKernel`](docs/launch.md) | Check the actual tensor and scalar arguments. Stop the call on a wrong row pitch. |
 | After scheduling | [`check_paged_kv`](docs/paged.md) | Find stale KV slots, duplicate writes and writes into cached prefixes. |
+| In a vLLM worker test | [`capture_vllm`](docs/vllm.md) | Record one runner's slot plans, replace request IDs and replay the batches on a CPU. |
 | After speculative verification | [`check_speculative`](docs/speculative.md) | Check the accepted branch and the source of the final state copy. |
 | After a kernel launch | PyTorch and Triton | Compare intermediate states, including padding, against an independent reference. |
 | Before merging an optimization | [Performance comparison](docs/performance.md) and [GitHub Actions](docs/ci.md) | Compare paired runs. Flag a latency regression even if throughput improves. |

@@ -16,6 +16,8 @@ from .layout import check_layout
 from .paged import check_paged_kv
 from .perf import compare_performance
 from .speculative import check_speculative
+from .trace import read_events, replay
+from .trace import unique_fields as _unique_fields
 
 
 def _cases() -> list[dict[str, Any]]:
@@ -73,15 +75,6 @@ def _check(params: dict[str, Any], as_json: bool) -> int:
         elif result.kind == "overflow":
             print("Check the index width before the row multiplication.")
     return int(not result.ok)
-
-
-def _unique_fields(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-    fields: dict[str, Any] = {}
-    for key, value in pairs:
-        if key in fields:
-            raise ValueError(f"duplicate field {key!r}")
-        fields[key] = value
-    return fields
 
 
 def _records(path: str) -> Iterator[dict[str, Any]]:
@@ -204,12 +197,26 @@ def main(argv: list[str] | None = None) -> int:
         help="Allowed regression per metric in percent (default 5)",
     )
     perf.add_argument("--json", action="store_true")
+    traces: dict[str, tuple[Callable[..., Any], str]] = {
+        "replay": (
+            replay,
+            "Check a pseudonymous batch trace captured with TraceWriter",
+        ),
+    }
+    for command, (_, help_text) in traces.items():
+        trace = commands.add_parser(command, help=help_text)
+        trace.add_argument("path", help="JSON Lines file or - for standard input")
+        trace.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
     try:
         if args.command == "demo":
             return _demo(args)
         if args.command == "perf":
             return _perf(args)
+        if args.command in traces:
+            report = traces[args.command][0](read_events(args.path))
+            print(json.dumps(report.as_dict()) if args.json else report)
+            return int(not report.ok)
         if args.command in checks:
             return _batch(args.path, checks[args.command][0])
         if args.command == "certify":

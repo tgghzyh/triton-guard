@@ -1,5 +1,10 @@
 # Changes
 
+## 0.5.0
+
+- Capture live block tables and slot plans from a single [vLLM v1 runner](docs/vllm.md).
+- Replay pseudonymous batch records without installing PyTorch, vLLM or CUDA.
+
 ## 0.4.0
 
 - Compare paired latency and throughput measurements with `triton-guard perf`.

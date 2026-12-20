@@ -4,107 +4,125 @@
 #[unconfined]
 fn main() {
     let mut args = std::env::args().skip(1);
-    let first = args.next().unwrap();
-    if first.as_str() == "conflict" {
-        let capacity: u32 = args.next().unwrap().parse().unwrap();
-        let start: u32 = args.next().unwrap().parse().unwrap();
-        let stop: u32 = args.next().unwrap().parse().unwrap();
-        let cached: u32 = args.next().unwrap().parse().unwrap();
-        let old_page: u32 = args.next().unwrap().parse().unwrap();
-        let writer_page: u32 = args.next().unwrap().parse().unwrap();
-        let resumed_page: u32 = args.next().unwrap().parse().unwrap();
-        let owner: u32 = args.next().unwrap().parse().unwrap();
-        let writer: u32 = args.next().unwrap().parse().unwrap();
-        let previous: u32 = args.next().unwrap().parse().unwrap();
-        let write_step: u32 = args.next().unwrap().parse().unwrap();
-        let resume_step: u32 = args.next().unwrap().parse().unwrap();
-        assert!(start < stop);
-        assert!(stop <= capacity);
-        assert!(cached <= capacity);
-        let conflict = rowguard::prefix_conflict(
-            capacity, start, stop, cached, old_page, writer_page, resumed_page,
-            owner, writer, previous, write_step, resume_step
-        );
-        println!("{conflict}");
-        return;
-    }
-    if first.as_str() == "overlap" {
-        let capacity: u32 = args.next().unwrap().parse().unwrap();
-        let start: u32 = args.next().unwrap().parse().unwrap();
-        let stop: u32 = args.next().unwrap().parse().unwrap();
-        let cached: u32 = args.next().unwrap().parse().unwrap();
-        assert!(start < stop);
-        assert!(stop <= capacity);
-        assert!(cached <= capacity);
-        let overlaps = rowguard::prefix_overlap(capacity, start, stop, cached);
-        println!("{overlaps}");
-        return;
-    }
-    if first.as_str() == "page" {
-        let prior: u32 = args.next().unwrap().parse().unwrap();
-        let current: u32 = args.next().unwrap().parse().unwrap();
-        let capacity: u32 = args.next().unwrap().parse().unwrap();
-        let offset: u32 = args.next().unwrap().parse().unwrap();
-        assert!(offset < capacity);
-        let same = rowguard::same_slot(prior, current, capacity, offset);
-        println!("{same}");
-        return;
-    }
-    if first.as_str() == "generation" {
-        let producer: u32 = args.next().unwrap().parse().unwrap();
-        let current: u32 = args.next().unwrap().parse().unwrap();
-        let same = rowguard::generation_matches(producer, current);
-        println!("{same}");
-        return;
-    }
-    if first.as_str() == "copy" {
-        let row: u32 = args.next().unwrap().parse().unwrap();
-        let capacity: u32 = args.next().unwrap().parse().unwrap();
-        let node: u32 = args.next().unwrap().parse().unwrap();
-        let current: u32 = args.next().unwrap().parse().unwrap();
-        let source: u32 = args.next().unwrap().parse().unwrap();
-        let slot: u64 = args.next().unwrap().parse().unwrap();
-        assert!(node < capacity);
-        let valid = rowguard::copy_matches(row, capacity, node, current, source, slot);
-        println!("{valid}");
-        return;
-    }
-    if first.as_str() == "slot" {
-        let block: u32 = args.next().unwrap().parse().unwrap();
-        let capacity: u32 = args.next().unwrap().parse().unwrap();
-        let offset: u32 = args.next().unwrap().parse().unwrap();
-        assert!(offset < capacity);
-        let slot = rowguard::physical_slot(block, capacity, offset);
-        println!("{slot}");
-        return;
-    }
-    let rows: u32 = first.parse().unwrap();
-    let active: u32 = args.next().unwrap().parse().unwrap();
-    let stride: u32 = args.next().unwrap().parse().unwrap();
-    let pitch: u32 = args.next().unwrap().parse().unwrap();
-    let bits: u32 = args.next().unwrap().parse().unwrap();
+    // A single invocation can replay several fixed-arity decisions.
+    // The caller checks one response for each command in the original order.
+    while let Some(first) = args.next() {
+        if first.as_str() == "transition" {
+            let prior_step: u32 = args.next().unwrap().parse().unwrap();
+            let next_step: u32 = args.next().unwrap().parse().unwrap();
+            let old_length: u32 = args.next().unwrap().parse().unwrap();
+            let prefix_length: u32 = args.next().unwrap().parse().unwrap();
+            let next_length: u32 = args.next().unwrap().parse().unwrap();
+            let remapped: u32 = args.next().unwrap().parse().unwrap();
+            let overwritten: u32 = args.next().unwrap().parse().unwrap();
+            let valid = rowguard::prefix_transition(
+                prior_step, next_step, old_length, prefix_length, next_length,
+                remapped, overwritten
+            );
+            println!("{valid}");
+            continue;
+        }
+        if first.as_str() == "conflict" {
+            let capacity: u32 = args.next().unwrap().parse().unwrap();
+            let start: u32 = args.next().unwrap().parse().unwrap();
+            let stop: u32 = args.next().unwrap().parse().unwrap();
+            let cached: u32 = args.next().unwrap().parse().unwrap();
+            let old_page: u32 = args.next().unwrap().parse().unwrap();
+            let writer_page: u32 = args.next().unwrap().parse().unwrap();
+            let resumed_page: u32 = args.next().unwrap().parse().unwrap();
+            let owner: u32 = args.next().unwrap().parse().unwrap();
+            let writer: u32 = args.next().unwrap().parse().unwrap();
+            let previous: u32 = args.next().unwrap().parse().unwrap();
+            let write_step: u32 = args.next().unwrap().parse().unwrap();
+            let resume_step: u32 = args.next().unwrap().parse().unwrap();
+            assert!(start < stop);
+            assert!(stop <= capacity);
+            assert!(cached <= capacity);
+            let conflict = rowguard::prefix_conflict(
+                capacity, start, stop, cached, old_page, writer_page, resumed_page,
+                owner, writer, previous, write_step, resume_step
+            );
+            println!("{conflict}");
+            continue;
+        }
+        if first.as_str() == "overlap" {
+            let capacity: u32 = args.next().unwrap().parse().unwrap();
+            let start: u32 = args.next().unwrap().parse().unwrap();
+            let stop: u32 = args.next().unwrap().parse().unwrap();
+            let cached: u32 = args.next().unwrap().parse().unwrap();
+            assert!(start < stop);
+            assert!(stop <= capacity);
+            assert!(cached <= capacity);
+            let overlaps = rowguard::prefix_overlap(capacity, start, stop, cached);
+            println!("{overlaps}");
+            continue;
+        }
+        if first.as_str() == "page" {
+            let prior: u32 = args.next().unwrap().parse().unwrap();
+            let current: u32 = args.next().unwrap().parse().unwrap();
+            let capacity: u32 = args.next().unwrap().parse().unwrap();
+            let offset: u32 = args.next().unwrap().parse().unwrap();
+            assert!(offset < capacity);
+            let same = rowguard::same_slot(prior, current, capacity, offset);
+            println!("{same}");
+            continue;
+        }
+        if first.as_str() == "generation" {
+            let producer: u32 = args.next().unwrap().parse().unwrap();
+            let current: u32 = args.next().unwrap().parse().unwrap();
+            let same = rowguard::generation_matches(producer, current);
+            println!("{same}");
+            continue;
+        }
+        if first.as_str() == "copy" {
+            let row: u32 = args.next().unwrap().parse().unwrap();
+            let capacity: u32 = args.next().unwrap().parse().unwrap();
+            let node: u32 = args.next().unwrap().parse().unwrap();
+            let current: u32 = args.next().unwrap().parse().unwrap();
+            let source: u32 = args.next().unwrap().parse().unwrap();
+            let slot: u64 = args.next().unwrap().parse().unwrap();
+            assert!(node < capacity);
+            let valid = rowguard::copy_matches(row, capacity, node, current, source, slot);
+            println!("{valid}");
+            continue;
+        }
+        if first.as_str() == "slot" {
+            let block: u32 = args.next().unwrap().parse().unwrap();
+            let capacity: u32 = args.next().unwrap().parse().unwrap();
+            let offset: u32 = args.next().unwrap().parse().unwrap();
+            assert!(offset < capacity);
+            let slot = rowguard::physical_slot(block, capacity, offset);
+            println!("{slot}");
+            continue;
+        }
+        let rows: u32 = first.parse().unwrap();
+        let active: u32 = args.next().unwrap().parse().unwrap();
+        let stride: u32 = args.next().unwrap().parse().unwrap();
+        let pitch: u32 = args.next().unwrap().parse().unwrap();
+        let bits: u32 = args.next().unwrap().parse().unwrap();
 
-    assert!(rows > 1);
-    assert!(active > 0);
-    assert!(active <= stride);
-    assert!(pitch > 0);
-    assert!(bits == 32 || bits == 64);
+        assert!(rows > 1);
+        assert!(active > 0);
+        assert!(active <= stride);
+        assert!(pitch > 0);
+        assert!(bits == 32 || bits == 64);
 
-    let agrees = rowguard::row_one_matches(rows, active, stride, pitch);
-    let start = if stride < 2147483648 {
-        rowguard::row_offset(1, 0, active, stride) as u64
-    } else {
-        rowguard::wide_product(1, stride)
-    };
-    let gap = if active < stride {
-        rowguard::packed_gap(rows, 0, active, stride)
-    } else {
-        0
-    };
+        let agrees = rowguard::row_one_matches(rows, active, stride, pitch);
+        let start = if stride < 2147483648 {
+            rowguard::row_offset(1, 0, active, stride) as u64
+        } else {
+            rowguard::wide_product(1, stride)
+        };
+        let gap = if active < stride {
+            rowguard::packed_gap(rows, 0, active, stride)
+        } else {
+            0
+        };
 
-    // Materialize the product in a wide type, independently of the
-    // division-based row limit used by the Python checker.
-    let last = rowguard::wide_product(rows - 1, pitch);
-    let fits = rowguard::product_fits(last, bits);
-    println!("{agrees} {fits} {last} {start} {gap}");
+        // Materialize the product in a wide type, independently of the
+        // division-based row limit used by the Python checker.
+        let last = rowguard::wide_product(rows - 1, pitch);
+        let fits = rowguard::product_fits(last, bits);
+        println!("{agrees} {fits} {last} {start} {gap}");
+    }
 }

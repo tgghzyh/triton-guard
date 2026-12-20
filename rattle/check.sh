@@ -55,3 +55,4 @@ reject prefix_conflict '    if previous >= write_step {' '    if previous > writ
 reject same_slot '    before == physical_slot(current, capacity, offset)' '    before == physical_slot(prior, capacity, offset)'
 reject generation_matches '    producer == current' '    producer <= current'
 reject copy_matches '    if source != current {' '    if source > current {'
+reject prefix_transition '    if old_length != prefix_length {' '    if old_length > prefix_length {'

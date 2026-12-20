@@ -161,3 +161,34 @@ pub fn copy_matches(row: u32, capacity: u32, node: u32, current: u32, source: u3
     }
     slot == physical_slot(row, capacity, node)
 }
+
+/// One resume of an append-only request. The caller supplies the number
+/// of changed page mappings and intervening writes to live slots.
+#[total]
+pub fn prefix_transition(
+    prior_step: u32, next_step: u32, old_length: u32, prefix_length: u32,
+    next_length: u32, remapped: u32, overwritten: u32
+) -> bool
+    ensures {
+        (result ≡ true →
+            (prior_step < next_step) × (old_length ≡ prefix_length) ×
+            (old_length ≤ next_length) × (remapped ≡ 0) × (overwritten ≡ 0)) ×
+        (prior_step < next_step → old_length ≡ prefix_length →
+            old_length ≤ next_length → remapped ≡ 0 → overwritten ≡ 0 →
+            result ≡ true)
+    }
+{
+    if prior_step >= next_step {
+        return false;
+    }
+    if old_length != prefix_length {
+        return false;
+    }
+    if old_length > next_length {
+        return false;
+    }
+    if remapped != 0 {
+        return false;
+    }
+    overwritten == 0
+}

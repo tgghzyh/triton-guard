@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "triton-guard"
-version = "0.1.0"
+dynamic = ["version"]
 description = "Check inference kernel row offsets against strided tensor views before launch"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -21,11 +21,18 @@ classifiers = [
 [project.scripts]
 triton-guard = "triton_guard.cli:main"
 
+[project.urls]
+Homepage = "https://github.com/tgghzyh/triton-guard"
+Issues = "https://github.com/tgghzyh/triton-guard/issues"
+
+[tool.hatch.version]
+path = "src/triton_guard/__init__.py"
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/triton_guard"]
 
 [tool.hatch.build.targets.sdist]
-include = ["/src", "/tests", "/docs", "/examples", "/rattle", "/benchmarks", "/README*.md", "/CONTRIBUTING.md", "/LICENSE", "/pyproject.toml"]
+include = ["/src", "/tests", "/docs", "/examples", "/rattle", "/benchmarks", "/ci", "/action.yml", "/README*.md", "/CONTRIBUTING.md", "/CHANGELOG.md", "/LICENSE", "/pyproject.toml"]
 
 [tool.ruff]
 target-version = "py310"

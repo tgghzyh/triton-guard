@@ -80,13 +80,23 @@ These counts include definitions and helper claims. The checker rejected
 both the false row-zero claim and the deliberately changed expected
 offset. The runs used the trusted native natural number extension.
 
+## Additional launch replays
+
+The [vLLM PLE and SGLang DCP replays](launch.md) use isolated original
+Triton functions in the CPU interpreter. The launch guard blocked the two
+historical failures and passed six controls. The driver then executed the
+rejected inputs on test allocations to confirm the exact expected wrong
+results. See [all eight records](results/launch-cpu.json).
+
 ## Rattle
 
-The bootstrapped Rattle compiler checked the [five functions](../rattle/src/lib.rt)
-with proofs enabled. Both deliberate errors failed their return goals.
-One compared pitch with active width, the other accepted 2³¹ in signed
-32 bits. The compiled driver matched Python on all 14 fixture variants,
-four signed-width controls and three inputs in `examples/views.jsonl`.
+The bootstrapped Rattle compiler checked the [six functions](../rattle/src/lib.rt)
+with proofs enabled. Three deliberate errors failed their return goals.
+The mutations compared pitch with active width, accepted 2³¹ in signed
+32 bits or discarded the within-block slot offset. The compiled driver
+matched Python on all 14 fixture variants, four signed-width controls
+and six slot calculations. The driver in 0.1.0 also replayed three
+inputs in `examples/views.jsonl`.
 See [selected output](results/rattle.txt) and
 [commands and scope](../rattle/README.md).
 

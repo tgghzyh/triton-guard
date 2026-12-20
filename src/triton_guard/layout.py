@@ -54,8 +54,17 @@ class LayoutCheck:
 
 
 def _integer(name: str, value: int) -> int:
+    if type(value) is int:
+        return value
     if isinstance(value, bool):
         raise TypeError(f"{name} must be an integer, got bool")
+    # Converting a one-element tensor through __index__ may read a device.
+    # Triton would also treat this argument as a pointer, not a scalar.
+    if (
+        hasattr(value, "data_ptr")
+        or getattr(getattr(value, "dtype", None), "kind", None) == "b"
+    ):
+        raise TypeError(f"{name} must be a host integer")
     try:
         return index(value)
     except TypeError:

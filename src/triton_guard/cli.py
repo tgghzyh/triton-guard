@@ -5,13 +5,17 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from importlib import resources
 from pathlib import Path
 from typing import Any
 
+from . import __version__
 from .certificates import export_certificates
 from .layout import check_layout
+from .paged import check_paged_kv
+from .perf import compare_performance
+from .speculative import check_speculative
 
 
 def _cases() -> list[dict[str, Any]]:
@@ -103,12 +107,12 @@ def _records(path: str) -> Iterator[dict[str, Any]]:
         raise ValueError("no checks supplied")
 
 
-def _batch(path: str) -> int:
+def _batch(path: str, checker: Callable[..., Any]) -> int:
     status = 0
     for line_no, record in enumerate(_records(path), 1):
         name = record.pop("name")
         try:
-            report = check_layout(**record)
+            report = checker(**record)
         except (TypeError, ValueError) as exc:
             raise ValueError(f"line {line_no}: {exc}") from exc
         print(json.dumps({"line": line_no, "name": name, **report.as_dict()}))
@@ -116,10 +120,31 @@ def _batch(path: str) -> int:
     return status
 
 
+def _perf(args: argparse.Namespace) -> int:
+    reports = []
+    for path in (args.baseline, args.candidate):
+        try:
+            reports.append(
+                json.loads(
+                    path.read_text(encoding="utf-8"), object_pairs_hook=_unique_fields
+                )
+            )
+        except ValueError as exc:
+            raise ValueError(f"{path}: {exc}") from exc
+    result = compare_performance(
+        reports[0], reports[1], max_regression_pct=args.max_regression_pct
+    )
+    print(json.dumps(result.as_dict(), allow_nan=False) if args.json else result)
+    return int(not result.ok)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="triton-guard",
-        description="Compare declared row offsets with the physical tensor layout.",
+        description="Check inference kernel layouts, KV writes, speculative copies and performance.",
+    )
+    parser.add_argument(
+        "--version", action="version", version="%(prog)s " + __version__
     )
     commands = parser.add_subparsers(dest="command", required=True)
     demo = commands.add_parser("demo", help="Replay reduced SGLang and vLLM cases")
@@ -144,8 +169,20 @@ def main(argv: list[str] | None = None) -> int:
         "--storage", type=int, help="Elements available from the view origin"
     )
     check.add_argument("--json", action="store_true")
-    batch = commands.add_parser("batch", help="Check JSON Lines from a file or stdin")
-    batch.add_argument("path", help="File path or - for standard input")
+    checks: dict[str, tuple[Callable[..., Any], str]] = {
+        "batch": (check_layout, "Check row layouts"),
+        "paged": (
+            check_paged_kv,
+            "Check KV writes against block tables and cached prefixes",
+        ),
+        "speculative": (
+            check_speculative,
+            "Check accepted tree paths and state copy sources",
+        ),
+    }
+    for command, (_, help_text) in checks.items():
+        batch = commands.add_parser(command, help=help_text)
+        batch.add_argument("path", help="JSON Lines file or - for standard input")
     cert = commands.add_parser(
         "certify", help="Generate AnTT proof obligations for offline checking"
     )
@@ -155,12 +192,26 @@ def main(argv: list[str] | None = None) -> int:
         help="JSON Lines path or - for stdin. Defaults to all demo pairs.",
     )
     cert.add_argument("--out", type=Path, required=True, help="New output directory")
+    perf = commands.add_parser(
+        "perf", help="Compare paired inference measurements or CPU layout reports"
+    )
+    perf.add_argument("baseline", type=Path)
+    perf.add_argument("candidate", type=Path)
+    perf.add_argument(
+        "--max-regression-pct",
+        type=float,
+        default=5.0,
+        help="Allowed regression per metric in percent (default 5)",
+    )
+    perf.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
     try:
         if args.command == "demo":
             return _demo(args)
-        if args.command == "batch":
-            return _batch(args.path)
+        if args.command == "perf":
+            return _perf(args)
+        if args.command in checks:
+            return _batch(args.path, checks[args.command][0])
         if args.command == "certify":
             records = (
                 list(_records(args.path))

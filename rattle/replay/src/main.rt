@@ -4,7 +4,17 @@
 #[unconfined]
 fn main() {
     let mut args = std::env::args().skip(1);
-    let rows: u32 = args.next().unwrap().parse().unwrap();
+    let first = args.next().unwrap();
+    if first.as_str() == "slot" {
+        let block: u32 = args.next().unwrap().parse().unwrap();
+        let capacity: u32 = args.next().unwrap().parse().unwrap();
+        let offset: u32 = args.next().unwrap().parse().unwrap();
+        assert!(offset < capacity);
+        let slot = rowguard::physical_slot(block, capacity, offset);
+        println!("{slot}");
+        return;
+    }
+    let rows: u32 = first.parse().unwrap();
     let active: u32 = args.next().unwrap().parse().unwrap();
     let stride: u32 = args.next().unwrap().parse().unwrap();
     let pitch: u32 = args.next().unwrap().parse().unwrap();

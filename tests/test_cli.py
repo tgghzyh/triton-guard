@@ -1,7 +1,9 @@
 import io
 import json
+import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
 from unittest.mock import patch
 
 from triton_guard.cli import main
@@ -43,12 +45,70 @@ class TestCLI(unittest.TestCase):
             [820, 7768, 256],
         )
 
+    def test_paged_and_speculative_streams(self):
+        for command, good, bad, kind in [
+            (
+                "paged",
+                dict(
+                    block_table=[[3]],
+                    lengths=[1],
+                    block_size=8,
+                    num_blocks=4,
+                    slot_mapping=[24],
+                ),
+                dict(slot_mapping=[16]),
+                "slot",
+            ),
+            (
+                "speculative",
+                dict(
+                    parents=[[-1, 0, 0]],
+                    accepted=[[0, 2]],
+                    capacity=4,
+                    committed_slots=[2],
+                ),
+                dict(committed_slots=[3]),
+                "padding",
+            ),
+        ]:
+            with self.subTest(command=command):
+                self.assertEqual(
+                    self.run_cli(command, "-", stdin=json.dumps(good))[0], 0
+                )
+                content = "\n".join(json.dumps(row) for row in [good, good | bad])
+                status, out, err = self.run_cli(command, "-", stdin=content)
+                self.assertEqual((status, err), (1, ""))
+                rows = [json.loads(line) for line in out.splitlines()]
+                self.assertEqual([r["kind"] for r in rows], ["ok", kind])
+                self.assertEqual(self.run_cli(command, "-", stdin="{}")[0], 2)
+
     def test_demo(self):
         status, text, _ = self.run_cli("demo", "sglang-51164")
         self.assertEqual(status, 0)
         self.assertIn("expected element 128, got 64", text)
         self.assertIn("1/1", text)
         self.assertEqual(self.run_cli("demo", "typo")[0], 2)
+
+    def test_perf_gate(self):
+        examples = Path(__file__).resolve().parents[1] / "examples"
+        args = [
+            "perf",
+            str(examples / "perf-before.json"),
+            str(examples / "perf-after.json"),
+        ]
+        status, text, err = self.run_cli(*args, "--json")
+        self.assertEqual((status, err), (1, ""))
+        decision = json.loads(text)
+        self.assertFalse(decision["ok"])
+        self.assertEqual(sum(m["regressed"] for m in decision["metrics"]), 1)
+        self.assertEqual(self.run_cli(*args, "--max-regression-pct", "10")[0], 0)
+        self.assertEqual(self.run_cli(*args, "--max-regression-pct", "nan")[0], 2)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "bad.json"
+            path.write_text('{"a":1,"a":2}', encoding="utf-8")
+            status, _, err = self.run_cli("perf", str(path), args[2])
+            self.assertEqual(status, 2)
+            self.assertIn("duplicate field", err)
 
     def test_check(self):
         base = [

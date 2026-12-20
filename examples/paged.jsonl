@@ -1,0 +1,4 @@
+{"name":"shared-prefix","block_table":[[2,5,-1],[2,1,-1]],"lengths":[6,8],"prefix_lengths":[4,5],"block_size":4,"num_blocks":6,"slot_mapping":[20,21,5,6,7]}
+{"name":"stale-map","block_table":[[2,5,-1],[2,1,-1]],"lengths":[6,8],"prefix_lengths":[4,5],"block_size":4,"num_blocks":6,"slot_mapping":[20,21,13,14,15]}
+{"name":"duplicate-writes","block_table":[[2,5],[2,5]],"lengths":[5,5],"prefix_lengths":[4,4],"block_size":4,"num_blocks":6,"slot_mapping":[20,20]}
+{"name":"cached-overwrite","block_table":[[2],[2]],"lengths":[3,4],"prefix_lengths":[2,4],"block_size":4,"num_blocks":6,"slot_mapping":[10]}

@@ -1,0 +1,35 @@
+name: Triton Guard
+description: Check inference layout traces, cache writes and paired performance measurements
+inputs:
+  layouts:
+    description: JSON Lines containing row layouts
+    required: false
+  paged:
+    description: JSON Lines containing paged KV batches
+    required: false
+  speculative:
+    description: JSON Lines containing speculative state copies
+    required: false
+  baseline:
+    description: Reference measurements in JSON
+    required: false
+  candidate:
+    description: New measurements in JSON
+    required: false
+  max-regression-pct:
+    description: Maximum allowed regression per metric in percent
+    default: "5"
+    required: false
+runs:
+  using: composite
+  steps:
+    - name: Validate submitted traces
+      shell: bash
+      env:
+        TG_LAYOUTS: ${{ inputs.layouts }}
+        TG_PAGED: ${{ inputs.paged }}
+        TG_SPECULATIVE: ${{ inputs.speculative }}
+        TG_BASELINE: ${{ inputs.baseline }}
+        TG_CANDIDATE: ${{ inputs.candidate }}
+        TG_THRESHOLD: ${{ inputs.max-regression-pct }}
+      run: python -I "$GITHUB_ACTION_PATH/ci/run.py"

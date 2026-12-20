@@ -22,6 +22,44 @@ fn main() {
             println!("{valid}");
             continue;
         }
+        if first.as_str() == "writable" {
+            let producer: u32 = args.next().unwrap().parse().unwrap();
+            let current: u32 = args.next().unwrap().parse().unwrap();
+            let refs: u32 = args.next().unwrap().parse().unwrap();
+            let member: u32 = args.next().unwrap().parse().unwrap();
+            let frozen: u32 = args.next().unwrap().parse().unwrap();
+            let valid = rowguard::write_permitted(producer, current, refs, member, frozen);
+            println!("{valid}");
+            continue;
+        }
+        if first.as_str() == "cow" {
+            let source_page: u32 = args.next().unwrap().parse().unwrap();
+            let target_page: u32 = args.next().unwrap().parse().unwrap();
+            let before: u32 = args.next().unwrap().parse().unwrap();
+            let retained: u32 = args.next().unwrap().parse().unwrap();
+            let copied: u32 = args.next().unwrap().parse().unwrap();
+            let valid = rowguard::cow_cell(source_page, target_page, before, retained, copied);
+            println!("{valid}");
+            continue;
+        }
+        if first.as_str() == "reusable" {
+            let refs: u32 = args.next().unwrap().parse().unwrap();
+            let previous: u32 = args.next().unwrap().parse().unwrap();
+            let proposed: u32 = args.next().unwrap().parse().unwrap();
+            let valid = rowguard::page_reusable(refs, previous, proposed);
+            println!("{valid}");
+            continue;
+        }
+        if first.as_str() == "reference" {
+            let tag: u32 = args.next().unwrap().parse().unwrap();
+            let current: u32 = args.next().unwrap().parse().unwrap();
+            let refs: u32 = args.next().unwrap().parse().unwrap();
+            let member: u32 = args.next().unwrap().parse().unwrap();
+            let joining: u32 = args.next().unwrap().parse().unwrap();
+            let valid = rowguard::reference_valid(tag, current, refs, member, joining);
+            println!("{valid}");
+            continue;
+        }
         if first.as_str() == "conflict" {
             let capacity: u32 = args.next().unwrap().parse().unwrap();
             let start: u32 = args.next().unwrap().parse().unwrap();

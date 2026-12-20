@@ -192,3 +192,84 @@ pub fn prefix_transition(
     }
     overwritten == 0
 }
+
+/// Caller supplies membership and the sticky read-only flag from one pool.
+#[total]
+pub fn write_permitted(
+    producer: u32, current: u32, refs: u32, member: u32, frozen: u32
+) -> bool
+    ensures {
+        (result ≡ true →
+            (producer ≡ current) × (refs ≡ 1) × (member ≡ 1) × (frozen ≡ 0)) ×
+        (producer ≡ current → refs ≡ 1 → member ≡ 1 → frozen ≡ 0 → result ≡ true)
+    }
+{
+    if producer != current {
+        return false;
+    }
+    if refs != 1 {
+        return false;
+    }
+    if member != 1 {
+        return false;
+    }
+    frozen == 0
+}
+
+/// Compare a synchronized source word with both observations after a copy.
+#[total]
+pub fn cow_cell(
+    source_page: u32, target_page: u32, before: u32, retained: u32, copied: u32
+) -> bool
+    ensures {
+        (result ≡ true →
+            (eqb source_page target_page ≡ false) ×
+            (before ≡ retained) × (before ≡ copied)) ×
+        (eqb source_page target_page ≡ false →
+            before ≡ retained → before ≡ copied → result ≡ true)
+    }
+{
+    if source_page == target_page {
+        return false;
+    }
+    if before != retained {
+        return false;
+    }
+    before == copied
+}
+
+/// A new generation needs zero live references. Widen before advancing
+/// the previous generation so a wrapped u32 tag can never pass.
+#[total]
+pub fn page_reusable(refs: u32, previous: u32, proposed: u32) -> bool
+    ensures {
+        (result ≡ true → (refs ≡ 0) × (previous + 1 ≡ proposed)) ×
+        (refs ≡ 0 → previous + 1 ≡ proposed → result ≡ true)
+    }
+{
+    if refs != 0 {
+        return false;
+    }
+    (previous as u64) + 1 == (proposed as u64)
+}
+
+/// On a live generation, joining requires absence. All other uses require
+/// membership. A sum of one also rules out non-binary membership flags.
+#[total]
+pub fn reference_valid(
+    tag: u32, current: u32, refs: u32, member: u32, joining: u32
+) -> bool
+    ensures {
+        (result ≡ true →
+            (tag ≡ current) × (0 < refs) × (member + joining ≡ 1)) ×
+        (tag ≡ current → 0 < refs → member + joining ≡ 1 → result ≡ true)
+    }
+{
+    if tag != current {
+        return false;
+    }
+    if refs == 0 {
+        return false;
+    }
+    (member as u64) + (joining as u64) == 1
+}

@@ -56,3 +56,7 @@ reject same_slot '    before == physical_slot(current, capacity, offset)' '    b
 reject generation_matches '    producer == current' '    producer <= current'
 reject copy_matches '    if source != current {' '    if source > current {'
 reject prefix_transition '    if old_length != prefix_length {' '    if old_length > prefix_length {'
+reject write_permitted '    frozen == 0' '    frozen <= 1'
+reject cow_cell '    before == copied' '    before == retained'
+reject page_reusable '    if refs != 0 {' '    if refs > 1 {'
+reject reference_valid '    if refs == 0 {' '    if refs == 1 {'

@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
+from pathlib import Path
 from typing import Any
 
 from .layout import _integer
+from .trace import TraceCheck, TraceWriter
 
 
 def _field(obj: Any, name: str) -> Any:
@@ -45,6 +47,31 @@ def _vector(name: str, tensor: Any, count: int) -> list[int]:
     return [_integer(name, x) for x in tensor[:count].tolist()]
 
 
+def _state_indices(
+    runner: Any, ids: list[str] | tuple[str, ...], indices: list[int]
+) -> None:
+    if any(i < 0 for i in indices):
+        raise ValueError("dummy requests are unsupported among the active rows")
+    if len(set(indices)) != len(indices):
+        raise ValueError("duplicate active state index in idx_mapping")
+
+    # Both GPU tables and slots use idx_mapping. Compare against the live
+    # request registry before those indices are dropped from the trace.
+    lookup = getattr(getattr(runner, "req_states", None), "req_id_to_index", None)
+    if lookup is None:  # Low-level fixtures can supply only the prepared tensors.
+        return
+    if not isinstance(lookup, Mapping):
+        raise ValueError("expected req_id_to_index to be a mapping")
+    for row, (request, actual) in enumerate(zip(ids, indices, strict=True)):
+        if request not in lookup:
+            raise ValueError(f"missing request state index at row {row}")
+        expected = _integer("request state index", lookup[request])
+        if actual != expected:
+            raise ValueError(
+                f"idx_mapping mismatch at row {row}: expected state index {expected}, got {actual}"
+            )
+
+
 def capture_vllm_batch(
     runner: Any,
     input_batch: Any,
@@ -77,10 +104,9 @@ def capture_vllm_batch(
         raise ValueError("expected one distinct request ID per active row")
     if _field(input_batch, "fast_prefill") is not None:
         raise ValueError("KV-sharing fast prefill is unsupported")
-    if any(
-        i < 0 for i in _vector("idx_mapping", _field(input_batch, "idx_mapping"), rows)
-    ):
-        raise ValueError("dummy requests are unsupported among the active rows")
+    _state_indices(
+        runner, ids, _vector("idx_mapping", _field(input_batch, "idx_mapping"), rows)
+    )
     if not isinstance(prepared, tuple) or len(prepared) != 2:
         raise ValueError("expected the result of GPUModelRunner.prepare_attn")
     tables, mappings = prepared
@@ -172,3 +198,68 @@ def capture_vllm(
                 runner.prepare_attn = original
             else:
                 del runner.prepare_attn
+
+
+def _require_registry(runner: Any) -> None:
+    if not isinstance(_field(_field(runner, "req_states"), "req_id_to_index"), Mapping):
+        raise ValueError("expected req_id_to_index to be a mapping")
+
+
+def _offline_runner(llm: Any) -> Any:
+    engine = _field(llm, "llm_engine")
+    executor = getattr(engine, "model_executor", None)
+    if executor is None:
+        raise ValueError(
+            "expected an in-process vLLM engine. Set VLLM_ENABLE_V1_MULTIPROCESSING=0 "
+            "before importing vLLM and constructing LLM"
+        )
+    worker = _field(_field(executor, "driver_worker"), "worker")
+    runner = _field(worker, "model_runner")
+    if _field(_field(runner, "model_config"), "enforce_eager") is not True:
+        raise ValueError("capture requires LLM(..., enforce_eager=True)")
+    parallel = _field(runner, "parallel_config")
+    for name in (
+        "tensor_parallel_size",
+        "pipeline_parallel_size",
+        "data_parallel_size",
+    ):
+        if _integer(name, _field(parallel, name)) != 1:
+            raise ValueError(f"single-device capture requires {name}=1")
+    _require_registry(runner)
+    return runner
+
+
+@contextmanager
+def capture_vllm_llm(
+    llm: Any, path: str | Path, *, start_step: int = 0
+) -> Iterator[None]:
+    """Record offline LLM.generate calls to a new JSON Lines file.
+
+    Use one in-process eager runner and a single caller. The context raises
+    on normal exit if it observed no batches or found a bad slot plan.
+    The trace remains available for replay. Exceptions from generation
+    propagate without being replaced by these exit checks.
+    """
+    runner = _offline_runner(llm)
+    if str(path) == "-":
+        raise ValueError("capture requires a new file path, not standard input")
+    writer = TraceWriter(path)
+    captured = False
+    first_error: TraceCheck | None = None
+
+    def record(**fields: Any) -> None:
+        nonlocal captured, first_error
+        # A reinitialized runner must not silently fall back to a fixture
+        # that checks only the prepared tensors.
+        _require_registry(runner)
+        report = writer.capture(**fields)
+        captured = True
+        if not report.ok and first_error is None:
+            first_error = report
+
+    with capture_vllm(runner, record, start_step=start_step), writer:
+        yield
+    if not captured:
+        raise RuntimeError("no batches captured. Call llm.generate inside the context")
+    if first_error is not None:
+        first_error.require_ok()

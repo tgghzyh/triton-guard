@@ -1,5 +1,11 @@
 # Changes
 
+## 0.9.0
+
+- Inspect a captured trace with one command, including counts, the first diagnostic and a suggested next check.
+- Verify reduced reports with the installed checkers without executing any code from a bundle.
+- Add an opt-in context for in-process vLLM generation. Compare active device indices with the live request registry when available.
+
 ## 0.8.0
 
 - Reduce failing batch, page and speculative traces into standalone Python tests with the original and reduced diagnostics.

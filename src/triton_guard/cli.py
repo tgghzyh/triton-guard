@@ -12,15 +12,15 @@ from typing import Any
 
 from . import __version__
 from .certificates import export_certificates
+from .inspection import TRACE_CHECKERS, inspect_trace
 from .layout import check_layout
-from .lifetime import check_lifetime
 from .paged import check_paged_kv
 from .perf import compare_performance
 from .repro import minimize
-from .rollback import check_rollback
 from .speculative import check_speculative
-from .trace import read_events, replay
+from .trace import read_events
 from .trace import unique_fields as _unique_fields
+from .verify import verify_bundle
 
 
 def _cases() -> list[dict[str, Any]]:
@@ -134,6 +134,17 @@ def _perf(args: argparse.Namespace) -> int:
     return int(not result.ok)
 
 
+def _trace(args: argparse.Namespace) -> int:
+    if args.command == "inspect":
+        inspection = inspect_trace(args.path)
+        print(json.dumps(inspection.as_dict()) if args.json else inspection)
+        result = inspection.result
+    else:
+        result = TRACE_CHECKERS[args.command](read_events(args.path))
+        print(json.dumps(result.as_dict()) if args.json else result)
+    return 2 if result.kind == "incomplete" else int(not result.ok)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="triton-guard",
@@ -162,6 +173,13 @@ def main(argv: list[str] | None = None) -> int:
         help="Max trial replays of a history (default 256)",
     )
     reduce.add_argument("--json", action="store_true")
+    verify = commands.add_parser(
+        "verify", help="Recheck a reduced trace with the installed package only"
+    )
+    verify.add_argument(
+        "directory", type=Path, help="Directory containing report.json and trace.jsonl"
+    )
+    verify.add_argument("--json", action="store_true")
     check = commands.add_parser("check", help="Check a single view, in elements")
     for field, label in (
         ("rows", "Number of live rows"),
@@ -216,21 +234,13 @@ def main(argv: list[str] | None = None) -> int:
         help="Allowed regression per metric in percent (default 5)",
     )
     perf.add_argument("--json", action="store_true")
-    traces: dict[str, tuple[Callable[..., Any], str]] = {
-        "rollback": (
-            check_rollback,
-            "Check speculative state copies across verify rounds",
-        ),
-        "lifetime": (
-            check_lifetime,
-            "Check KV page ownership and delayed writes across steps",
-        ),
-        "replay": (
-            replay,
-            "Check a pseudonymous batch trace captured with TraceWriter",
-        ),
+    traces = {
+        "inspect": "Identify a cache trace, summarize it and explain the first finding",
+        "rollback": "Check speculative state copies across verify rounds",
+        "lifetime": "Check KV page ownership and delayed writes across steps",
+        "replay": "Check a pseudonymous batch trace captured with TraceWriter",
     }
-    for command, (_, help_text) in traces.items():
+    for command, help_text in traces.items():
         trace = commands.add_parser(command, help=help_text)
         trace.add_argument("path", help="JSON Lines file or - for standard input")
         trace.add_argument("--json", action="store_true")
@@ -238,6 +248,10 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "demo":
             return _demo(args)
+        if args.command == "verify":
+            bundle = verify_bundle(args.directory)
+            print(json.dumps(bundle.as_dict()) if args.json else bundle)
+            return 2 if bundle.kind == "incomplete" else int(not bundle.ok)
         if args.command == "minimize":
             info = minimize(args.path, args.out, budget=args.budget)
             if args.json:
@@ -255,11 +269,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "perf":
             return _perf(args)
         if args.command in traces:
-            report = traces[args.command][0](read_events(args.path))
-            print(json.dumps(report.as_dict()) if args.json else report)
-            if report.kind == "incomplete":
-                return 2
-            return int(not report.ok)
+            return _trace(args)
         if args.command in checks:
             return _batch(args.path, checks[args.command][0])
         if args.command == "certify":

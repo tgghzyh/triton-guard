@@ -47,6 +47,13 @@ jobs:
       - run: python -m unittest discover -s tests -v
       - run: triton-guard demo
       - run: triton-guard minimize examples/vllm-trace.jsonl --out repro
+      - run: triton-guard verify repro
+      - name: Check the recorded failure and exit status
+        run: |
+          status=0
+          triton-guard inspect repro/trace.jsonl --json > finding.json || status=$?
+          test "$status" = 1
+          python -c "import json; f = json.load(open('finding.json')); assert (f['kind'], f['expected'], f['actual']) == ('slot', 12, 16)"
       - run: python -B -S repro/test_repro.py
       - run: bash -n rattle/check.sh && bash -n rattle/theory/check.sh && bash -n rattle/replay.sh
   tensors:

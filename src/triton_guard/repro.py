@@ -7,20 +7,15 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from .lifetime import LifetimeTrace, check_lifetime
-from .rollback import check_rollback
-from .trace import read_events, replay
+from .inspection import TRACE_CHECKERS, trace_command
+from .lifetime import LifetimeTrace
+from .trace import read_events
 
 _Record = dict[str, Any]
 _Trace = list[_Record]
 _Check = Callable[[_Trace], _Record]
 
 # Static entry points. No fields from a trace are interpolated into Python.
-_CHECKS: dict[str, _Check] = {
-    "replay": lambda events: replay(events).as_dict(),
-    "lifetime": lambda events: check_lifetime(events).as_dict(),
-    "rollback": lambda events: check_rollback(events).as_dict(),
-}
 _IMPORTS = {
     "replay": ("trace", "replay"),
     "lifetime": ("lifetime", "check_lifetime"),
@@ -225,13 +220,12 @@ def minimize(path: str | Path | None, out: str | Path, *, budget: int = 256) -> 
     if type(budget) is not int or budget < 1:
         raise ValueError("budget must be a positive integer")
     events = _demo() if path is None else list(read_events(path))
-    if "version" in events[0]:
-        command = "replay"
-    elif events[0].get("op") in ("verify", "resolve", "copy"):
-        command = "rollback"
-    else:
-        command = "lifetime"
-    check = _CHECKS[command]
+    command = trace_command(events[0])
+    checker = TRACE_CHECKERS[command]
+
+    def check(records: _Trace) -> _Record:
+        return checker(records).as_dict()
+
     first = check(events)
     if first["ok"] or first["kind"] == "incomplete":
         raise ValueError(f"no reproducible failure ({first['kind']})")

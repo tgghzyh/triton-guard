@@ -1,5 +1,6 @@
-"""Check declared row offsets without launching a kernel."""
+"""Inspect inference cache traces and check kernel addressing contracts."""
 
+from .inspection import Inspection, inspect_trace
 from .launch import GuardedKernel, LaunchError
 from .layout import LayoutCheck, check_layout, check_tensor
 from .lifetime import LifetimeCheck, LifetimeTrace, check_lifetime
@@ -9,13 +10,16 @@ from .repro import minimize
 from .rollback import RollbackCheck, check_rollback, sglang_verify_events
 from .speculative import SpeculativeCheck, check_speculative
 from .trace import TraceCheck, TraceWriter, read_events, replay
-from .vllm import capture_vllm, capture_vllm_batch
+from .verify import BundleCheck, verify_bundle
+from .vllm import capture_vllm, capture_vllm_batch, capture_vllm_llm
 from .writes import WriteCheck, check_writes
 
-__version__ = "0.8.0"
+__version__ = "0.9.0"
 
 __all__ = [
+    "BundleCheck",
     "GuardedKernel",
+    "Inspection",
     "LaunchError",
     "LayoutCheck",
     "LifetimeCheck",
@@ -30,6 +34,7 @@ __all__ = [
     "WriteCheck",
     "capture_vllm",
     "capture_vllm_batch",
+    "capture_vllm_llm",
     "check_layout",
     "check_lifetime",
     "check_paged_kv",
@@ -38,8 +43,10 @@ __all__ = [
     "check_tensor",
     "check_writes",
     "compare_performance",
+    "inspect_trace",
     "minimize",
     "read_events",
     "replay",
     "sglang_verify_events",
+    "verify_bundle",
 ]

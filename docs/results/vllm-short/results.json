@@ -1,0 +1,82 @@
+{
+  "requests_per_call": 4,
+  "generated_tokens_per_call": 48,
+  "identical_tokens": true,
+  "pairs": [
+    {
+      "baseline_ms": 230.832327,
+      "capture_ms": 242.660532,
+      "records": 12,
+      "slots": 89,
+      "bytes": 2621
+    },
+    {
+      "capture_ms": 235.368169,
+      "baseline_ms": 229.99754,
+      "records": 12,
+      "slots": 89,
+      "bytes": 2620
+    },
+    {
+      "baseline_ms": 230.30274,
+      "capture_ms": 235.038297,
+      "records": 12,
+      "slots": 89,
+      "bytes": 2621
+    },
+    {
+      "capture_ms": 234.263445,
+      "baseline_ms": 231.414919,
+      "records": 12,
+      "slots": 89,
+      "bytes": 2620
+    },
+    {
+      "baseline_ms": 230.031499,
+      "capture_ms": 241.318692,
+      "records": 12,
+      "slots": 89,
+      "bytes": 2621
+    },
+    {
+      "capture_ms": 235.016968,
+      "baseline_ms": 230.143743,
+      "records": 12,
+      "slots": 89,
+      "bytes": 2620
+    },
+    {
+      "baseline_ms": 230.160623,
+      "capture_ms": 241.661619,
+      "records": 12,
+      "slots": 89,
+      "bytes": 2621
+    },
+    {
+      "capture_ms": 237.105526,
+      "baseline_ms": 231.577257,
+      "records": 12,
+      "slots": 89,
+      "bytes": 2620
+    },
+    {
+      "baseline_ms": 231.339608,
+      "capture_ms": 235.060644,
+      "records": 12,
+      "slots": 89,
+      "bytes": 2621
+    },
+    {
+      "capture_ms": 235.274968,
+      "baseline_ms": 230.219104,
+      "records": 12,
+      "slots": 89,
+      "bytes": 2620
+    }
+  ],
+  "median_paired_overhead_pct": 2.26559536497124,
+  "gpu": "NVIDIA A10",
+  "vllm": "0.35.0rc1.dev861+gcf8d44537",
+  "torch": "2.14.0+cu130",
+  "peak_allocated_bytes": 1292185088
+}

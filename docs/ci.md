@@ -8,9 +8,11 @@ network service or package installation.
 ## Try it in this checkout
 
 The [test workflow](../.github/workflows/test.yml) selects passing records
-from the sample files and compares a baseline with itself. To use the action
-in another repository, replace `REVIEWED_COMMIT` below with a full commit
-ID that contains `action.yml`. Replace the paths with your own artifacts.
+from the sample files, checks two recorded vLLM workloads and compares a
+baseline with itself. To use the action in another repository, replace
+`REVIEWED_COMMIT` below with a full commit ID that supports the inputs you
+use. The `continuity` and `audit-run` inputs require 1.1 or later. Replace
+the paths with your own artifacts.
 
 ```yaml
 name: Inference checks
@@ -31,6 +33,8 @@ jobs:
           paged: reports/paged.jsonl
           speculative: reports/speculative.jsonl
           replay: reports/captured-batches.jsonl
+          continuity: reports/append-only.jsonl
+          audit-run: reports/engine-run
           lifetime: reports/kv-pages.jsonl
           rollback: reports/speculative-rounds.jsonl
           baseline: reports/baseline.json
@@ -49,6 +53,8 @@ sensitive data.
 | --- | --- | --- |
 | `layouts`, `paged`, `speculative` | One independent record per line | Up to ten mismatches per file |
 | [`replay`](vllm.md) | One captured batch trace from `TraceWriter` | First failing step, request and KV mapping |
+| `continuity` | One consecutive batch trace | Slot errors, prefix length or page changes, gaps in evidence |
+| [`audit-run`](../examples/vllm_generate.py) | One paired generation directory | Capture, coverage, timing or driver-reported token discrepancies |
 | [`lifetime`](lifetime.md) | One ordered KV page history | First ownership or generation conflict |
 | [`rollback`](rollback.md) | One ordered history of speculative rounds | First invalid resolution or state copy |
 | `baseline` and `candidate` | One comparison per metric | All metric results |
@@ -59,10 +65,34 @@ allocation of that same page. Preserve event order within each trace.
 Reproduce the action locally with `triton-guard lifetime reports/kv-pages.jsonl`
 or the corresponding `replay` or `rollback` subcommand.
 
+## Check recorded generation on a CPU
+
+Run these commands in the checkout with Triton Guard installed.
+
+```sh
+triton-guard continuity docs/results/vllm-short/capture-0.jsonl
+triton-guard audit-run docs/results/vllm-boundary
+```
+
+Use `continuity` when a request can only append tokens and keeps its pages
+in one fixed pool. Its first batch can start with a cached prefix. The
+checker follows each alias across pauses and row reordering. Use `replay`
+for partial traces or workloads that legitimately remap pages.
+
+For `audit-run`, preserve `results.json` and every numbered
+`capture-*.jsonl` in the same directory. Keep the original bytes, including
+line endings. Each capture must pass the continuity check. The audit
+recomputes counts and paired overhead and checks any recorded digests.
+Token equality comes from the driver, since the traces omit token IDs.
+Use `baseline` and `candidate` separately to enforce a performance budget.
+
+## Interpret the result
+
 A mismatch fails the step with exit code 1 after all checks finish.
-An incomplete trace is counted separately and returns 2, even if another
-check found a mismatch. A missing file or malformed input stops the run
-immediately with exit code 2.
+Incomplete evidence, such as a skipped step in a continuity trace or a
+missing capture in a run directory, is counted separately and returns 2
+even if another check found a mismatch. A missing standalone trace or
+malformed input stops the run immediately with exit code 2.
 
 See [layout records](../examples/views.jsonl), [paged KV](paged.md),
 [speculative copies](speculative.md) and [performance](performance.md).

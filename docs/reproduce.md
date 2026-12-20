@@ -30,7 +30,9 @@ input and return 1 on a mismatch.
 | Input to `minimize` | How to collect it | What a failure means |
 | --- | --- | --- |
 | No path | Built-in six-event demo | An old write completed after its KV block changed owners. |
+| No path with `--continuity` | Built-in three-step demo | Another request wrote to a paused request's prefix. |
 | [Batch trace](../examples/vllm-trace.jsonl) | [Observe a supported vLLM worker](vllm.md) or use `TraceWriter` | The planned writes conflict with the recorded table, a prefix or another write. |
+| [Consecutive batches](../examples/prefix-overwrite.jsonl) with `--continuity` | [Record all steps](continuity.md) with stable pages and append-only requests | An alias resumed at a different length, changed pages or kept an overwritten prefix. |
 | [Page history](../examples/lifetime.jsonl) | [Record allocations, shares and writes](lifetime.md) | A recorded operation violates the ownership or generation rules. |
 | [Speculative rounds](../examples/rollback.jsonl) | [Record verify, resolve and copy operations](rollback.md) | A copy used the wrong state or the trace violates the round protocol. |
 
@@ -44,6 +46,8 @@ directory under an existing parent. A successful export returns 0. Invalid
 input, a clean trace, an incomplete first finding or an existing destination
 returns 2. The Python equivalent is `minimize(path, out, budget=256)`.
 Use `None` as the path for the demo.
+For a complete batch recording, pass `continuity=True` with an explicit
+input path to enable cross-step checks.
 
 ## What to send
 
@@ -66,6 +70,10 @@ first fault. For batch traces the tool keeps the failing batch and the
 participating requests, then rebuilds the flattened slot list in order.
 Local row numbers and slot-list indices can change. Request aliases, token
 positions, physical slot values and the kind of failure must match.
+
+For cross-step findings the reducer retains a consecutive window from
+the previous observation through the conflicting step. It preserves
+the evidence of any intervening write and rechecks the diagnostic.
 
 For page histories and speculative rounds the tool finds the failing
 prefix, then tries to isolate the relevant row or block history. It follows

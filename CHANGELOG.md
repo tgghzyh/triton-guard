@@ -1,5 +1,12 @@
 # Changes
 
+## 1.1.0
+
+- Check append-only batch histories with [continuity](docs/continuity.md). Reduce cross-step failures with `minimize --continuity` and verify the resulting offline reports.
+- [Audit paired generation directories](docs/vllm-runs.md) and try two included A10 recordings with `audit-run --example short` or `--example boundary`.
+- Add optional mixed, shared-prefix and page-boundary generation workloads and an [offline engine profiler](docs/vllm-profile.md).
+- Add both offline checks to the GitHub Action, exercise Python 3.10 through 3.14 in the package workflow and give PyPI a standalone installation guide.
+
 ## 1.0.0
 
 - Document the 1.x compatibility policy for CPU checks, trace formats, bundles and CLI exit codes.

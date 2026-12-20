@@ -1,4 +1,6 @@
+import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -63,6 +65,82 @@ class TestAction(unittest.TestCase):
             self.assertIn(f"**{label}** checked 1, failed 1", summary)
         self.assertIn("**paged** checked 4, failed 3", summary)
 
+    def test_continuity_can_fail_when_every_slot_matches_its_batch(self):
+        first = dict(
+            version=1,
+            step=0,
+            requests=["r0"],
+            block_table=[[1]],
+            lengths=[1],
+            prefix_lengths=[0],
+            block_size=4,
+            num_blocks=3,
+            slot_mapping=[4],
+        )
+        second = dict(
+            first,
+            step=1,
+            block_table=[[2]],
+            lengths=[2],
+            prefix_lengths=[1],
+            slot_mapping=[9],
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "two steps.jsonl"
+            for step, expected, finding in [
+                (1, 1, "PAGE_CHANGED"),
+                (2, 2, "INCOMPLETE"),
+            ]:
+                with self.subTest(step=step):
+                    second["step"] = step
+                    path.write_text(
+                        json.dumps(first) + "\n" + json.dumps(second), encoding="utf-8"
+                    )
+                    status, text, summary = self.invoke(
+                        replay=str(path), continuity=str(path)
+                    )
+                    self.assertEqual(status, expected, text)
+                    self.assertIn(finding, text)
+                    self.assertIn("**replay** checked 1, failed 0", summary)
+                    outcome = "1" if step == 1 else "0, 1 incomplete"
+                    self.assertIn(
+                        f"**continuity** checked 1, failed {outcome}", summary
+                    )
+
+    def test_audit_run_is_one_check_and_missing_capture_takes_priority(self):
+        reports = Path(__file__).resolve().parents[1] / "docs/results"
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "recorded run"
+            shutil.copytree(reports / "vllm-boundary", folder)
+            inputs = dict(
+                continuity=str(reports / "vllm-short/capture-0.jsonl"),
+                audit_run=str(folder),
+            )
+            status, text, summary = self.invoke(**inputs)
+            self.assertEqual(status, 0, text)
+            self.assertIn("**continuity** checked 1, failed 0", summary)
+            self.assertIn("**audit-run** checked 1, failed 0", summary)
+
+            report = folder / "results.json"
+            data = json.loads(report.read_text(encoding="utf-8"))
+            data["pairs"][0]["bytes"] += 1
+            report.write_text(json.dumps(data), encoding="utf-8")
+            status, text, summary = self.invoke(audit_run=str(folder))
+            self.assertEqual(status, 1, text)
+            self.assertIn("METADATA", text)
+            self.assertIn("capture-0.jsonl", text)
+            self.assertIn("**audit-run** checked 1, failed 1", summary)
+
+            (folder / "capture-0.jsonl").unlink()
+            status, text, summary = self.invoke(
+                audit_run=str(folder), rollback="examples/rollback.jsonl"
+            )
+            self.assertEqual(status, 2, text)
+            self.assertIn("**audit-run** checked 1, failed 0, 1 incomplete", summary)
+            self.assertIn("**rollback** checked 1, failed 1", summary)
+            report.write_text("{}", encoding="utf-8")
+            self.assertEqual(self.invoke(audit_run=str(folder))[0], 2)
+
     def test_valid_traces_and_incomplete_evidence(self):
         examples = Path(__file__).resolve().parents[1] / "examples"
         with tempfile.TemporaryDirectory() as tmp:
@@ -94,7 +172,7 @@ class TestAction(unittest.TestCase):
             self.assertIn("**rollback** checked 1, failed 0", summary)
 
     def test_reject_misrouted_traces(self):
-        for label in ("replay", "lifetime", "rollback"):
+        for label in ("replay", "continuity", "lifetime", "rollback"):
             with self.subTest(label=label):
                 status, _, _ = self.invoke(**{label: "examples/paged.jsonl"})
                 self.assertEqual(status, 2)

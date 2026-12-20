@@ -8,8 +8,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from .continuity import check_continuity
 from .inspection import inspect_trace
-from .trace import unique_fields
+from .trace import read_events, unique_fields
 
 _Report = dict[str, Any]
 _FIELDS = {
@@ -25,6 +26,7 @@ _FIELDS = {
 }
 _RELATIVE = {"row", "other_row", "slot_index"}
 _KINDS = {
+    "continuity": {"prefix_length", "page_changed", "prefix_overwrite"},
     "replay": {
         "missing_block",
         "invalid_block",
@@ -81,6 +83,50 @@ def _diagnostic(command: str, finding: Any) -> bool:
     # Only fields used by the reported failure may be non-null.
     common = {"ok", "kind", "step", "request", "expected", "actual"}
     expected, actual = finding.get("expected"), finding.get("actual")
+    if command == "continuity":
+        if kind == "prefix_overwrite":
+            return (
+                finding.keys()
+                == {
+                    "ok",
+                    "kind",
+                    "step",
+                    "request",
+                    "previous_step",
+                    "other_request",
+                    "write_step",
+                    "slot",
+                }
+                and _number(finding["previous_step"])
+                and _number(finding["write_step"])
+                and finding["previous_step"] < finding["write_step"] < finding["step"]
+                and _alias(finding["other_request"])
+                and finding["other_request"] != finding["request"]
+                and _number(finding["slot"])
+            )
+        if finding.keys() != common | {"previous_step", "logical_block", "field"}:
+            return False
+        previous = finding["previous_step"]
+        block = finding["logical_block"]
+        return (
+            _number(previous)
+            and previous < finding["step"]
+            and _number(expected)
+            and _number(actual)
+            and expected != actual
+            and (
+                (
+                    kind == "page_changed"
+                    and _number(block)
+                    and finding["field"] == "block_table"
+                )
+                or (
+                    kind == "prefix_length"
+                    and block is None
+                    and finding["field"] == "prefix_lengths"
+                )
+            )
+        )
     if command == "replay":
         indices = {"row", "token", "logical_block"}
         if finding.keys() != common | indices | {
@@ -184,8 +230,9 @@ def _validate(report: Any) -> None:
         raise ValueError("expected a JSON object from triton-guard minimize")
     command = report.get("command")
     if not isinstance(command, str) or command not in _KINDS:
-        raise ValueError("expected command replay, lifetime or rollback")
-    fields = _FIELDS | {"rows_before", "rows_after"} if command == "replay" else _FIELDS
+        raise ValueError("expected command replay, continuity, lifetime or rollback")
+    batches = command in ("replay", "continuity")
+    fields = _FIELDS | {"rows_before", "rows_after"} if batches else _FIELDS
     if report.keys() != fields:
         raise ValueError("missing or unexpected report fields")
     version = report["version"]
@@ -197,13 +244,15 @@ def _validate(report: Any) -> None:
         raise ValueError("demo and limit_reached must be booleans")
     if not _number(report["trials"]):
         raise ValueError("trials must be a nonnegative integer")
-    for key in ("events", "rows") if command == "replay" else ("events",):
+    for key in ("events", "rows") if batches else ("events",):
         before, after = report[key + "_before"], report[key + "_after"]
         if not (_number(before, 1) and _number(after, 1) and after <= before):
             raise ValueError(f"invalid {key} counts before or after reduction")
     for name in ("original", "reduced"):
         if not _diagnostic(command, report[name]):
             raise ValueError(f"invalid {name} diagnostic for {command}")
+    if report["original"]["kind"] != report["reduced"]["kind"]:
+        raise ValueError("original and reduced diagnostics disagree on kind")
     for key, value in report["original"].items():
         if command == "replay" and key in _RELATIVE:
             continue
@@ -250,9 +299,9 @@ class BundleCheck:
         if self.observed["ok"]:
             return f"{status}\nThe trace now passes the installed check."
         changes = [
-            f"{key} {old} -> {self.observed[key]}"
+            f"{key} {old} -> {self.observed.get(key)}"
             for key, old in self.expected.items()
-            if self.observed[key] != old
+            if self.observed.get(key) != old
         ]
         return status + "\n" + ", ".join(changes)
 
@@ -281,17 +330,27 @@ def verify_bundle(directory: str | Path) -> BundleCheck:
     except (ValueError, RecursionError) as exc:
         raise ValueError(f"report.json: {exc}") from exc
     try:
-        actual = inspect_trace(trace)
+        if report["command"] == "continuity":
+            cross = check_continuity(read_events(trace))
+            summary = cross.summary
+            check = BundleCheck("continuity", report["reduced"], cross.diagnostic())
+        else:
+            actual = inspect_trace(trace)
+            if actual.command != report["command"]:
+                raise ValueError(
+                    "trace.jsonl and report.json describe different trace types"
+                )
+            summary = actual.summary
+            check = BundleCheck(
+                actual.command, report["reduced"], actual.result.as_dict()
+            )
     except (TypeError, ValueError, RecursionError) as exc:
         raise ValueError(f"trace.jsonl: {exc}") from exc
-    if actual.command != report["command"]:
-        raise ValueError("trace.jsonl and report.json describe different trace types")
-    check = BundleCheck(actual.command, report["reduced"], actual.result.as_dict())
     # A shorter replacement can be a valid clean control or incomplete trace.
     # Before claiming success, also confirm the advertised reduced sizes.
     if check.ok and (
-        actual.summary["records"] != report["events_after"]
-        or actual.summary.get("rows") != report.get("rows_after")
+        summary["records"] != report["events_after"]
+        or summary.get("rows") != report.get("rows_after")
     ):
         raise ValueError("report.json reduction counts disagree with trace.jsonl")
     return check

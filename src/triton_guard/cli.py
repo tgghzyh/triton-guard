@@ -12,11 +12,13 @@ from typing import Any
 
 from . import __version__
 from .certificates import export_certificates
+from .continuity import check_continuity
 from .inspection import TRACE_CHECKERS, inspect_trace
 from .layout import check_layout
 from .paged import check_paged_kv
 from .perf import compare_performance
 from .repro import minimize
+from .run import audit_run
 from .speculative import check_speculative
 from .trace import read_events
 from .trace import unique_fields as _unique_fields
@@ -145,6 +147,13 @@ def _trace(args: argparse.Namespace) -> int:
     return 2 if result.kind == "incomplete" else int(not result.ok)
 
 
+def _example_run(name: str) -> Path:
+    package = Path(__file__).resolve().parent
+    if package.parent.name == "src" and not (package / "_runs").exists():
+        return package.parent.parent / "docs" / "results" / f"vllm-{name}"
+    return package / "_runs" / name
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="triton-guard",
@@ -167,6 +176,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     reduce.add_argument("--out", required=True, help="New directory for the test")
     reduce.add_argument(
+        "--continuity",
+        action="store_true",
+        help="Check append-only batches across steps, or omit the path for a prefix overwrite demo",
+    )
+    reduce.add_argument(
         "--budget",
         type=int,
         default=256,
@@ -180,6 +194,23 @@ def main(argv: list[str] | None = None) -> int:
         "directory", type=Path, help="Directory containing report.json and trace.jsonl"
     )
     verify.add_argument("--json", action="store_true")
+    audit = commands.add_parser(
+        "audit-run",
+        help="Check a paired generation report against its captured batches",
+    )
+    origin = audit.add_mutually_exclusive_group(required=True)
+    origin.add_argument(
+        "directory",
+        type=Path,
+        nargs="?",
+        help="Directory with results.json and capture-*.jsonl",
+    )
+    origin.add_argument(
+        "--example",
+        choices=("short", "boundary"),
+        help="Check an included vLLM GPU recording on a CPU",
+    )
+    audit.add_argument("--json", action="store_true")
     check = commands.add_parser("check", help="Check a single view, in elements")
     for field, label in (
         ("rows", "Number of live rows"),
@@ -235,6 +266,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     perf.add_argument("--json", action="store_true")
     traces = {
+        "continuity": "Check consecutive batches in an append-only trace with stable pages",
         "inspect": "Identify a cache trace, summarize it and explain the first finding",
         "rollback": "Check speculative state copies across verify rounds",
         "lifetime": "Check KV page ownership and delayed writes across steps",
@@ -248,12 +280,26 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "demo":
             return _demo(args)
+        if args.command in ("continuity", "audit-run"):
+            report = (
+                check_continuity(read_events(args.path))
+                if args.command == "continuity"
+                else audit_run(
+                    _example_run(args.example) if args.example else args.directory
+                )
+            )
+            print(
+                json.dumps(report.as_dict(), allow_nan=False) if args.json else report
+            )
+            return 2 if report.kind == "incomplete" else int(not report.ok)
         if args.command == "verify":
             bundle = verify_bundle(args.directory)
             print(json.dumps(bundle.as_dict()) if args.json else bundle)
             return 2 if bundle.kind == "incomplete" else int(not bundle.ok)
         if args.command == "minimize":
-            info = minimize(args.path, args.out, budget=args.budget)
+            info = minimize(
+                args.path, args.out, budget=args.budget, continuity=args.continuity
+            )
             if args.json:
                 print(json.dumps(info))
             else:

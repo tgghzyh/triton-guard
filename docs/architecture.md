@@ -49,6 +49,8 @@ observation order, including events that share a step.
 | Question | Inside the worker or test | CPU checker and scope |
 | --- | --- | --- |
 | Do the planned writes match the table? | [`capture_vllm`](vllm.md) observes one runner. For another producer, pass host sequences to `TraceWriter.capture`. | [`replay`](../src/triton_guard/trace.py) checks each batch independently. A wrong table and a matching wrong slot can agree. |
+| Did the request keep its cached prefix? | Record consecutive batches from a fixed pool with stable pages. | [`continuity`](continuity.md) tracks each alias across row changes, pauses and appends. |
+| Does a generation report agree with its captures? | Save the paired timings and numbered traces from [the generation driver](../examples/vllm_generate.py). | [`audit-run`](vllm-runs.md) checks continuity, coverage, available hashes and paired overhead. |
 | Can this request still write to the page? | [`LifetimeTrace`](lifetime.md) records one pool. Save the ticket from `plan_write` when scheduling, then call `complete` at the observed write. | [`check_lifetime`](../src/triton_guard/lifetime.py) tracks holders and allocation generations across events. Record known event loss with `gap`. |
 | Did the copy select the accepted state from this round? | [`sglang_verify_events`](rollback.md) builds verification events from host metadata. Add the resolution and any actual copy, including the tag retained with its source. | [`check_rollback`](../src/triton_guard/rollback.py) checks the path, physical slot and producer generation across rounds in one fixed-width pool. |
 

@@ -6,10 +6,10 @@
 
 ## 快速上手
 
-使用 Python 3.10 或更新版本，在仓库根目录的虚拟环境运行以下命令。核心功能只依赖 Python 标准库。
+在 Python 3.10 或更新版本的虚拟环境里运行。核心检查只依赖标准库，不需要 GPU、模型权重或源码。
 
 ```sh
-python -m pip install .
+python -m pip install triton-guard
 triton-guard demo sglang-51164
 triton-guard minimize --out late-write
 triton-guard verify late-write
@@ -23,8 +23,37 @@ REPRODUCED  lifetime  stale_write  step 3  request r0
 
 请求 `r0` 安排写入第 5 号物理页，写入到达时页面已经分配给另一个请求。工具从 6 条事件中保留了 4 条。每次导出请使用新目录。
 
+## 在 CPU 上复查真实的 vLLM 运行记录
+
+1.1 版内置了两组 Qwen3-0.6B 在单张 NVIDIA A10 上的采集记录。若要在新版发布前体验当前分支，请先在仓库根目录运行 `python -m pip install .`。安装后可以从任意目录运行下面的命令。
+
+```sh
+triton-guard audit-run --example boundary
+```
+
+这个例子会复核 **10 组对照、140 个批次、3,160 个计划写入的槽位**。每个请求都跨过了页边界。这组负载中，采集增加的生成耗时中位数为 2.00%。[原始数据与实验边界](docs/vllm-runs.md)
+
+## 单个批次都通过，为什么还会出错
+
+在[三步样例](examples/prefix-overwrite.jsonl)里，`r0` 暂停后，`r1` 向槽位 8 写入数据。随后 `r0` 回来继续使用原来的前缀。三个批次的地址都符合各自的页表，跨步骤检查才能发现这次覆盖。1.1 版安装包自带这个例子，可以在任意目录复现。
+
+```sh
+triton-guard minimize --continuity --out resumed
+triton-guard verify resumed
+```
+
+```text
+REPRODUCED  continuity  prefix_overwrite  step 2  request r0
+```
+
+跨步检查适用于连续记录、只追加且历史页固定的请求。若调度器支持合法重映射、抢占或重算，请结合[分配记录](docs/lifetime.md)判断。缺少过程记录时，工具无法确认页面所有权。
+
+## 如何选择命令
+
 | 手头有什么 | 运行什么 | 怎么读结果 |
 | --- | --- | --- |
+| 连续批次的 KV 记录 | `triton-guard continuity trace.jsonl` | 跟踪别名，检查前缀长度、历史页和暂停期间的写入 |
+| 采集开关对照实验目录 | `triton-guard audit-run engine-run` | 对照每份轨迹、请求和耗时，重算配对开销 |
 | 一份不熟悉的记录 | `triton-guard inspect trace.jsonl` | 自动识别类型，输出第一个错误和排查建议 |
 | 一份很长的失败记录 | `triton-guard minimize trace.jsonl --out repro` | 生成精简记录、诊断报告和独立测试 |
 | 别人发来的复现目录 | `triton-guard verify repro` | 只读取两份数据文件，确认原错误是否重现 |

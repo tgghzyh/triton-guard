@@ -13,6 +13,12 @@ inputs:
   replay:
     description: One JSON Lines batch trace captured by TraceWriter
     required: false
+  continuity:
+    description: One consecutive, append-only batch trace with stable page assignments
+    required: false
+  audit-run:
+    description: Paired generation directory containing results.json and capture-*.jsonl
+    required: false
   lifetime:
     description: One JSON Lines trace of KV page allocation and use
     required: false
@@ -39,6 +45,8 @@ runs:
         TG_PAGED: ${{ inputs.paged }}
         TG_SPECULATIVE: ${{ inputs.speculative }}
         TG_REPLAY: ${{ inputs.replay }}
+        TG_CONTINUITY: ${{ inputs.continuity }}
+        TG_AUDIT_RUN: ${{ inputs.audit-run }}
         TG_LIFETIME: ${{ inputs.lifetime }}
         TG_ROLLBACK: ${{ inputs.rollback }}
         TG_BASELINE: ${{ inputs.baseline }}

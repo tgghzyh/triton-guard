@@ -8,6 +8,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from triton_guard import (
+    audit_run,
+    check_continuity,
     check_layout,
     check_lifetime,
     check_paged_kv,
@@ -66,21 +68,23 @@ def run():
                     print(f"{label} line {total} {ascii(name)}  {result}")
         report(label, total, errors)
         failed += errors
-    # A file represents one ordered trace. Checking records independently
-    # would lose the allocations and earlier rounds needed for replay.
+    # Each check covers one ordered history or a complete run directory.
     for label, checker in [
         ("replay", replay),
+        ("continuity", check_continuity),
+        ("audit-run", audit_run),
         ("lifetime", check_lifetime),
         ("rollback", check_rollback),
     ]:
-        filename = os.getenv("TG_" + label.upper())
+        filename = os.getenv("TG_" + label.upper().replace("-", "_"))
         if not filename:
             continue
         jobs += 1
         try:
-            result = checker(read_events(Path(filename).resolve()))
+            path = Path(filename).resolve()
+            result = checker(path if label == "audit-run" else read_events(path))
         except (TypeError, ValueError, OSError) as exc:
-            raise ValueError(f"{label} trace {exc}") from exc
+            raise ValueError(f"{label} {exc}") from exc
         if not result.ok:
             print(f"{label}  {result}")
         missing = result.kind == "incomplete"
@@ -100,7 +104,9 @@ def run():
         report("performance", len(result.metrics), errors)
         failed += errors
     if not jobs:
-        raise ValueError("provide at least one trace or a pair of performance reports")
+        raise ValueError(
+            "provide a trace, run directory or pair of performance reports"
+        )
     return 2 if incomplete else int(bool(failed))
 
 

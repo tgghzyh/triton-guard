@@ -27,6 +27,10 @@ its pending writes finish.
 | [Page history](lifetime.md) | `lifetime` | Operation counts, including any gaps |
 | [Speculative rounds](rollback.md) | `rollback` | Operation counts and slots per row if a verification was observed |
 
+For consecutive append-only batches with fixed page assignments, run
+[`continuity`](continuity.md) separately to check prefix history.
+Inspection uses the per-batch checker for all batch recordings.
+
 In a checkout, try the [two-batch recording](../examples/vllm-trace.jsonl).
 
 ```sh

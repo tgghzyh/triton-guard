@@ -1,0 +1,25 @@
+# Changes
+
+## 0.4.0
+
+- Compare paired latency and throughput measurements with `triton-guard perf`.
+- Check layouts, cache writes, state copies and performance reports with a
+  [GitHub Action](docs/ci.md) that summarizes failures by group.
+
+## 0.3.0
+
+- Validate physical writes to a [paged KV cache](docs/paged.md), including shared prefixes.
+- Check [speculative paths and final state copies](docs/speculative.md).
+- Prove the within-block slot calculation in Rattle and replay it against Python.
+
+## 0.2.0
+
+- Wrap individual [Triton launches](docs/launch.md) to inspect or block mismatched row strides.
+- Replay the vLLM PLE writeback and SGLang DCP combine kernels in isolation.
+- Reject tensor-valued pitches and expose the installed version with `--version`.
+
+## 0.1.0
+
+- Check row pitches, signed row products and full state buffers.
+- Replay seven reduced cases and run the pinned SGLang Mamba example.
+- Check Rattle contracts and generate AnTT obligations for individual views.

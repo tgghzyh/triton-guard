@@ -6,6 +6,25 @@ permissions:
   contents: read
 
 jobs:
+  action:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Prepare passing controls
+        run: |
+          sed -n '2p' examples/views.jsonl > layouts.jsonl
+          head -n 1 examples/paged.jsonl > paged.jsonl
+          head -n 1 examples/speculative.jsonl > speculative.jsonl
+      - uses: ./
+        with:
+          layouts: layouts.jsonl
+          paged: paged.jsonl
+          speculative: speculative.jsonl
+          baseline: examples/perf-before.json
+          candidate: examples/perf-before.json
   package:
     runs-on: ubuntu-latest
     strategy:

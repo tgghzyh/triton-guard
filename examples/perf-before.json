@@ -1,0 +1,16 @@
+{
+  "hardware": "synthetic A10 example, one device",
+  "workload": "synthetic FP16 decode, batch 8, 512 prompt tokens, 128 new tokens",
+  "metrics": {
+    "p95_ttft": {
+      "unit": "ms",
+      "better": "lower",
+      "samples": [100, 110, 90, 100, 100]
+    },
+    "output_throughput": {
+      "unit": "tokens/s",
+      "better": "higher",
+      "samples": [500, 520, 480, 500, 500]
+    }
+  }
+}

@@ -1,10 +1,11 @@
 # Triton Guard
 
-**Catch a wrong row stride even when every write fits in the buffer.** Check an
-inference kernel's declared row pitch against a PyTorch view, or replay seven
-small regressions from SGLang and vLLM using only Python.
+**Catch inference bugs that survive a bounds check.** Check Triton launches,
+paged KV writes and speculative state copies. Reproduce seven small SGLang
+and vLLM regressions on a laptop. Use the optional [Rattle implementation](rattle/README.md)
+to verify the address arithmetic independently.
 
-[中文](README.zh-CN.md) · [Launch checks](docs/launch.md) · [Case studies](docs/cases.md) · [Triton examples](examples/README.md) · [Rattle contracts](rattle/README.md) · [Measurements](benchmarks/README.md)
+[中文](README.zh-CN.md) · [Quick start](#try-a-regression) · [Case studies](docs/cases.md) · [Experiments](docs/evidence.md) · [GitHub Actions](docs/ci.md) · [Changes](CHANGELOG.md)
 
 ![Two requests reserve eight slots each. Using four live steps as the stride writes B into the unused half of A.](docs/row-pitch.svg)
 
@@ -32,9 +33,10 @@ sequential and tree verification. The numbers are operator values.
 | After scheduling | [`check_paged_kv`](docs/paged.md) | Find stale KV slots, duplicate writes and writes into cached prefixes. |
 | After speculative verification | [`check_speculative`](docs/speculative.md) | Check the accepted branch and the source of the final state copy. |
 | After a kernel launch | PyTorch and Triton | Compare intermediate states, including padding, against an independent reference. |
+| Before merging an optimization | [Performance comparison](docs/performance.md) and [GitHub Actions](docs/ci.md) | Compare paired runs. Flag a latency regression even if throughput improves. |
 | When reviewing index arithmetic | [Rattle](rattle/src/lib.rt) and [AnTT](rattle/README.md) | Check contracts for row offsets and signed products. Replay the same cases with a compiled implementation. |
 
-The [six functions written in Rattle](rattle/src/lib.rt) passed their
+The [six functions written in Anthropic's Rattle](rattle/src/lib.rt) passed their
 contracts. Deliberately changing the stride test, i32 boundary or slot
 offset failed verification. The [compiled replay](docs/results/rattle.txt)
 compares against Python on case variants, width controls and physical
@@ -62,6 +64,23 @@ sglang-51164  Mamba verification state
 Each slot in the figure represents 16 elements in this case. Run
 `triton-guard demo` for all seven pairs. The examples use formulas extracted
 from merged changes. They run without loading models or either framework.
+
+## Replay your scheduler or benchmark data
+
+Each JSON Lines record represents one batch. The example files deliberately
+include failures. Replace them with your own records, or pipe JSON Lines
+to `-` for the first two commands.
+
+```sh
+triton-guard paged examples/paged.jsonl
+triton-guard speculative examples/speculative.jsonl
+triton-guard perf examples/perf-before.json examples/perf-after.json --max-regression-pct 5
+```
+
+All three commands return 0 on success, 1 for a failed check or 2 for
+invalid input. The [performance samples](docs/performance.md) are synthetic.
+The [CI guide](docs/ci.md) shows how to fail a pull request check using
+your own traces.
 
 ## Check a kernel argument
 

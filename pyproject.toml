@@ -32,7 +32,7 @@ path = "src/triton_guard/__init__.py"
 packages = ["src/triton_guard"]
 
 [tool.hatch.build.targets.sdist]
-include = ["/src", "/tests", "/docs", "/examples", "/rattle", "/benchmarks", "/README*.md", "/CONTRIBUTING.md", "/LICENSE", "/pyproject.toml"]
+include = ["/src", "/tests", "/docs", "/examples", "/rattle", "/benchmarks", "/ci", "/action.yml", "/README*.md", "/CONTRIBUTING.md", "/CHANGELOG.md", "/LICENSE", "/pyproject.toml"]
 
 [tool.ruff]
 target-version = "py310"

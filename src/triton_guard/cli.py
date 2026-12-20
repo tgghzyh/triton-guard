@@ -14,6 +14,7 @@ from . import __version__
 from .certificates import export_certificates
 from .layout import check_layout
 from .paged import check_paged_kv
+from .perf import compare_performance
 from .speculative import check_speculative
 
 
@@ -119,10 +120,28 @@ def _batch(path: str, checker: Callable[..., Any]) -> int:
     return status
 
 
+def _perf(args: argparse.Namespace) -> int:
+    reports = []
+    for path in (args.baseline, args.candidate):
+        try:
+            reports.append(
+                json.loads(
+                    path.read_text(encoding="utf-8"), object_pairs_hook=_unique_fields
+                )
+            )
+        except ValueError as exc:
+            raise ValueError(f"{path}: {exc}") from exc
+    result = compare_performance(
+        reports[0], reports[1], max_regression_pct=args.max_regression_pct
+    )
+    print(json.dumps(result.as_dict(), allow_nan=False) if args.json else result)
+    return int(not result.ok)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="triton-guard",
-        description="Compare declared row offsets with the physical tensor layout.",
+        description="Check inference kernel layouts, KV writes, speculative copies and performance.",
     )
     parser.add_argument(
         "--version", action="version", version="%(prog)s " + __version__
@@ -173,10 +192,24 @@ def main(argv: list[str] | None = None) -> int:
         help="JSON Lines path or - for stdin. Defaults to all demo pairs.",
     )
     cert.add_argument("--out", type=Path, required=True, help="New output directory")
+    perf = commands.add_parser(
+        "perf", help="Compare paired inference measurements or CPU layout reports"
+    )
+    perf.add_argument("baseline", type=Path)
+    perf.add_argument("candidate", type=Path)
+    perf.add_argument(
+        "--max-regression-pct",
+        type=float,
+        default=5.0,
+        help="Allowed regression per metric in percent (default 5)",
+    )
+    perf.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
     try:
         if args.command == "demo":
             return _demo(args)
+        if args.command == "perf":
+            return _perf(args)
         if args.command in checks:
             return _batch(args.path, checks[args.command][0])
         if args.command == "certify":

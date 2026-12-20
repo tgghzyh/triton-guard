@@ -1,7 +1,9 @@
 import io
 import json
+import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
 from unittest.mock import patch
 
 from triton_guard.cli import main
@@ -86,6 +88,27 @@ class TestCLI(unittest.TestCase):
         self.assertIn("expected element 128, got 64", text)
         self.assertIn("1/1", text)
         self.assertEqual(self.run_cli("demo", "typo")[0], 2)
+
+    def test_perf_gate(self):
+        examples = Path(__file__).resolve().parents[1] / "examples"
+        args = [
+            "perf",
+            str(examples / "perf-before.json"),
+            str(examples / "perf-after.json"),
+        ]
+        status, text, err = self.run_cli(*args, "--json")
+        self.assertEqual((status, err), (1, ""))
+        decision = json.loads(text)
+        self.assertFalse(decision["ok"])
+        self.assertEqual(sum(m["regressed"] for m in decision["metrics"]), 1)
+        self.assertEqual(self.run_cli(*args, "--max-regression-pct", "10")[0], 0)
+        self.assertEqual(self.run_cli(*args, "--max-regression-pct", "nan")[0], 2)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "bad.json"
+            path.write_text('{"a":1,"a":2}', encoding="utf-8")
+            status, _, err = self.run_cli("perf", str(path), args[2])
+            self.assertEqual(status, 2)
+            self.assertIn("duplicate field", err)
 
     def test_check(self):
         base = [

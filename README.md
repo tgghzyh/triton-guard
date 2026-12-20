@@ -29,13 +29,16 @@ sequential and tree verification. The numbers are operator values.
 | When | Tool | What you get |
 | --- | --- | --- |
 | Before a kernel launch | Python [`GuardedKernel`](docs/launch.md) | Check the actual tensor and scalar arguments. Stop the call on a wrong row pitch. |
+| After scheduling | [`check_paged_kv`](docs/paged.md) | Find stale KV slots, duplicate writes and writes into cached prefixes. |
+| After speculative verification | [`check_speculative`](docs/speculative.md) | Check the accepted branch and the source of the final state copy. |
 | After a kernel launch | PyTorch and Triton | Compare intermediate states, including padding, against an independent reference. |
 | When reviewing index arithmetic | [Rattle](rattle/src/lib.rt) and [AnTT](rattle/README.md) | Check contracts for row offsets and signed products. Replay the same cases with a compiled implementation. |
 
-The [five functions written in Rattle](rattle/src/lib.rt) passed their
-contracts. Deliberately changing the stride test and the i32 boundary
-failed verification. The [compiled replay](docs/results/rattle.txt) matched
-Python on 14 case variants and four width controls. Rattle is optional.
+The [six functions written in Rattle](rattle/src/lib.rt) passed their
+contracts. Deliberately changing the stride test, i32 boundary or slot
+offset failed verification. The [compiled replay](docs/results/rattle.txt)
+compares against Python on case variants, width controls and physical
+slot calculations. Rattle is optional.
 Its proofs apply to these arithmetic functions. They do not certify an
 entire Python program or a GPU kernel.
 

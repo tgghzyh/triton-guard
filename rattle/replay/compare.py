@@ -4,7 +4,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from triton_guard import check_layout
+from triton_guard import check_layout, check_paged_kv, check_speculative
 from triton_guard.cli import _cases, _records
 
 
@@ -44,6 +44,48 @@ def compare(binary: Path, label: str, data: dict, recorded: str | None = None) -
     print(f"{label}  {kind}  last row product {last}")
 
 
+def compare_slots(binary: Path) -> None:
+    # Each record selects one slot inside a physical block. No storage
+    # allocation depends on the physical row number or the block width.
+    records = [
+        (0, 1, 0),
+        (1, 8, 2),
+        (5, 4, 1),
+        (8, 4, 2),
+        (2**31, 16, 3),
+        (2**32 - 1, 2**32 - 1, 2**32 - 2),
+    ]
+    for block, capacity, offset in records:
+        run = subprocess.run(
+            [binary, "slot", str(block), str(capacity), str(offset)],
+            text=True,
+            check=True,
+            stdout=subprocess.PIPE,
+            timeout=30,
+        )
+        slot = int(run.stdout.strip())
+        if slot != block * capacity + offset:
+            raise ValueError(f"unexpected slot {slot}")
+        check_paged_kv(
+            block_table=[[block]],
+            lengths=[offset + 1],
+            prefix_lengths=[offset],
+            block_size=capacity,
+            num_blocks=block + 1,
+            slot_mapping=[slot],
+        ).require_ok()
+        if offset <= 3:
+            check_speculative(
+                parents=[[-1] * (offset + 1)],
+                accepted=[[offset]],
+                committed_slots=[slot],
+                cache_rows=[block],
+                capacity=capacity,
+            ).require_ok()
+        print(f"block {block}  capacity {capacity}  offset {offset}  slot {slot}")
+    print(f"Matched {len(records)} physical slot calculations")
+
+
 def main(binary: Path, path: str | None = None) -> None:
     if path is not None:
         count = 0
@@ -71,6 +113,7 @@ def main(binary: Path, path: str | None = None) -> None:
             )
             compare(binary, f"i{bits} {rows} rows", spec, outcome)
     print("Matched 4 width controls")
+    compare_slots(binary)
 
 
 if __name__ == "__main__":

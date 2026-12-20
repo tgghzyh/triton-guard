@@ -2,6 +2,7 @@ Rattle 3237c1496bb7566637d2bacf51c67d8c984d4e56
 Positive check passed
 Negative check passed for row_one_matches
 Negative check passed for product_fits
+Negative check passed for physical_slot
 
 sglang-51164 before  layout  last row product 64
 sglang-51164 after  ok  last row product 128
@@ -23,7 +24,15 @@ i32 2147483649 rows  overflow  last row product 2147483648
 i64 2147483649 rows  ok  last row product 9223372034707292160
 i64 2147483650 rows  overflow  last row product 9223372039002259455
 Matched 4 width controls
+block 0  capacity 1  offset 0  slot 0
+block 1  capacity 8  offset 2  slot 10
+block 5  capacity 4  offset 1  slot 21
+block 8  capacity 4  offset 2  slot 34
+block 2147483648  capacity 16  offset 3  slot 34359738371
+block 4294967295  capacity 4294967295  offset 4294967294  slot 18446744069414584319
+Matched 6 physical slot calculations
 
+0.1.0 user file replay
 mamba-live-steps  layout  last row product 4
 mamba-buffer-pitch  ok  last row product 8
 long-prefill  overflow  last row product 2149580800

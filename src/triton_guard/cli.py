@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from importlib import resources
 from pathlib import Path
 from typing import Any
@@ -13,6 +13,8 @@ from typing import Any
 from . import __version__
 from .certificates import export_certificates
 from .layout import check_layout
+from .paged import check_paged_kv
+from .speculative import check_speculative
 
 
 def _cases() -> list[dict[str, Any]]:
@@ -104,12 +106,12 @@ def _records(path: str) -> Iterator[dict[str, Any]]:
         raise ValueError("no checks supplied")
 
 
-def _batch(path: str) -> int:
+def _batch(path: str, checker: Callable[..., Any]) -> int:
     status = 0
     for line_no, record in enumerate(_records(path), 1):
         name = record.pop("name")
         try:
-            report = check_layout(**record)
+            report = checker(**record)
         except (TypeError, ValueError) as exc:
             raise ValueError(f"line {line_no}: {exc}") from exc
         print(json.dumps({"line": line_no, "name": name, **report.as_dict()}))
@@ -148,8 +150,20 @@ def main(argv: list[str] | None = None) -> int:
         "--storage", type=int, help="Elements available from the view origin"
     )
     check.add_argument("--json", action="store_true")
-    batch = commands.add_parser("batch", help="Check JSON Lines from a file or stdin")
-    batch.add_argument("path", help="File path or - for standard input")
+    checks: dict[str, tuple[Callable[..., Any], str]] = {
+        "batch": (check_layout, "Check row layouts"),
+        "paged": (
+            check_paged_kv,
+            "Check KV writes against block tables and cached prefixes",
+        ),
+        "speculative": (
+            check_speculative,
+            "Check accepted tree paths and state copy sources",
+        ),
+    }
+    for command, (_, help_text) in checks.items():
+        batch = commands.add_parser(command, help=help_text)
+        batch.add_argument("path", help="JSON Lines file or - for standard input")
     cert = commands.add_parser(
         "certify", help="Generate AnTT proof obligations for offline checking"
     )
@@ -163,8 +177,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "demo":
             return _demo(args)
-        if args.command == "batch":
-            return _batch(args.path)
+        if args.command in checks:
+            return _batch(args.path, checks[args.command][0])
         if args.command == "certify":
             records = (
                 list(_records(args.path))

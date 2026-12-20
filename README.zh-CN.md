@@ -22,9 +22,11 @@
 | --- | --- |
 | 改动推理算子后，担心调用参数和缓存布局不一致 | 用 Python 的 [`GuardedKernel`](docs/launch.md) 包装一次启动入口。每次调用都检查实际传入的张量和跨度，有错误时在启动前报出第一处偏差。 |
 | 当步输出对了，下一步结果却异常 | 用 `check_writes` 逐槽比较中间状态和预留区。 |
+| 调度器共享了前缀或刚分配了新页 | 用 [`check_paged_kv`](docs/paged.md) 核对 KV 写入槽位，发现过期映射、重复写和前缀覆盖。 |
+| 投机解码接受的候选数量不同 | 用 [`check_speculative`](docs/speculative.md) 核对树上路径和最终状态的拷贝来源。 |
 | 评审索引公式，需要把正确性假设说清楚 | 用 [Rattle 编写的函数](rattle/src/lib.rt)验证行内偏移、先扩位再乘法和位宽判断。使用 AnTT 检查具体布局的证明。 |
 
-我们用 Anthropic 的 [Rattle](https://github.com/anthropics/rattle) 写了 5 个有契约的函数和一个独立回放程序。正确版本通过验证，两处故意改错的代码都被拒绝。[编译后的程序](docs/results/rattle.txt)与 Python 在 14 个案例变体和 4 个位宽边界上的判断完全一致。日常使用无需安装 Rattle。证明只覆盖相应的算术函数和假设。
+我们用 Anthropic 的 [Rattle](https://github.com/anthropics/rattle) 写了 6 个有契约的函数和一个独立回放程序。正确版本通过验证，故意改错行跨度、位宽边界、槽位偏移的三个版本都被拒绝。[编译后的程序](docs/results/rattle.txt)可以与 Python 交叉核对实际偏移。日常使用无需安装 Rattle。证明只覆盖相应的算术函数和假设。
 
 ## 一分钟体验
 
@@ -76,6 +78,15 @@ triton-guard batch examples/views.jsonl
 ```
 
 这两个命令都包含故意保留的错误样例。`check` 和 `batch` 全部符合预期时返回 0，发现错误返回 1，输入格式不合法返回 2。`demo` 比较预期的修复前后结果，全部匹配时返回 0。
+
+## 在没有 GPU 的机器上排查调度错误
+
+```sh
+triton-guard paged examples/paged.jsonl
+triton-guard speculative examples/speculative.jsonl
+```
+
+示例包含故意构造的失败用例，退出码为 1。第一组中两个请求可以共享前缀，但新 token 不能覆盖对方已有的数据。第二组中每条请求预留 8 个槽，第二条请求接受了节点 2，正确来源是 `1 × 8 + 2 = 10`。如果用了实际候选数量 4，会误读槽 6。将自己的批次按相同的 JSON Lines 格式保存即可重放，无需提交模型或用户提示词。
 
 ## 如何复核第一个错误位置
 

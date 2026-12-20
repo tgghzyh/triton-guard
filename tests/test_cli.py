@@ -43,6 +43,43 @@ class TestCLI(unittest.TestCase):
             [820, 7768, 256],
         )
 
+    def test_paged_and_speculative_streams(self):
+        for command, good, bad, kind in [
+            (
+                "paged",
+                dict(
+                    block_table=[[3]],
+                    lengths=[1],
+                    block_size=8,
+                    num_blocks=4,
+                    slot_mapping=[24],
+                ),
+                dict(slot_mapping=[16]),
+                "slot",
+            ),
+            (
+                "speculative",
+                dict(
+                    parents=[[-1, 0, 0]],
+                    accepted=[[0, 2]],
+                    capacity=4,
+                    committed_slots=[2],
+                ),
+                dict(committed_slots=[3]),
+                "padding",
+            ),
+        ]:
+            with self.subTest(command=command):
+                self.assertEqual(
+                    self.run_cli(command, "-", stdin=json.dumps(good))[0], 0
+                )
+                content = "\n".join(json.dumps(row) for row in [good, good | bad])
+                status, out, err = self.run_cli(command, "-", stdin=content)
+                self.assertEqual((status, err), (1, ""))
+                rows = [json.loads(line) for line in out.splitlines()]
+                self.assertEqual([r["kind"] for r in rows], ["ok", kind])
+                self.assertEqual(self.run_cli(command, "-", stdin="{}")[0], 2)
+
     def test_demo(self):
         status, text, _ = self.run_cli("demo", "sglang-51164")
         self.assertEqual(status, 0)

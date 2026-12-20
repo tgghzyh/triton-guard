@@ -43,6 +43,19 @@ pub fn wide_product(row: u32, pitch: u32) -> u64
     (row as u64) * (pitch as u64)
 }
 
+/// Physical KV block or candidate-state row, in units of whole slots.
+#[total]
+pub fn physical_slot(block: u32, capacity: u32, offset: u32) -> u64
+    requires { offset < capacity }
+    ensures {
+        (result ≡ block * capacity + offset) ×
+        (block * capacity ≤ result) ×
+        (result < block * capacity + capacity)
+    }
+{
+    wide_product(block, capacity) + (offset as u64)
+}
+
 /// Test the mathematical product against the first unrepresentable value.
 #[total]
 pub fn product_fits(product: u64, bits: u32) -> bool

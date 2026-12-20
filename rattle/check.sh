@@ -50,3 +50,4 @@ reject() {
 reject row_one_matches '    pitch == stride' '    pitch == active'
 reject product_fits '        product < 2147483648' '        product <= 2147483648'
 reject physical_slot '    wide_product(block, capacity) + (offset as u64)' '    wide_product(block, capacity)'
+reject copy_matches '    if source != current {' '    if source > current {'

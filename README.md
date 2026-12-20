@@ -1,8 +1,9 @@
 # Triton Guard
 
 **Catch inference bugs that survive a bounds check.** Check Triton launches,
-paged KV writes and speculative state copies. Reproduce seven small SGLang
-and vLLM regressions on a laptop. Use the optional [Rattle implementation](rattle/README.md)
+paged KV writes and speculative state copies. Turn a failing trace into a
+[standalone CPU test](docs/reproduce.md) or replay seven historical SGLang
+and vLLM regressions. Use the optional [Rattle implementation](rattle/README.md)
 to verify the address arithmetic independently.
 
 [中文](README.zh-CN.md) · [Quick start](#try-a-regression) · [Case studies](docs/cases.md) · [Experiments](docs/evidence.md) · [GitHub Actions](docs/ci.md) · [Changes](CHANGELOG.md)
@@ -25,22 +26,45 @@ This is a sequential, deterministic operator test on an NVIDIA A10.
 See [all 16 runs](docs/evidence.md#sglang-mamba-on-cuda) for FP32, BF16,
 sequential and tree verification. The numbers are operator values.
 
+## Send a maintainer one failing request
+
+With Python 3.10+ in a checkout, try the [vLLM example](docs/vllm.md).
+Its test harness deliberately substitutes a stale slot.
+
+```sh
+python -m pip install .
+triton-guard minimize examples/vllm-trace.jsonl --out repro
+python -B -S repro/test_repro.py
+```
+
+Two batches with four request rows shrink to one row. At step 1, request
+`r1` should write to slot **12** but points to **16**. Send the reviewed
+directory to a maintainer. They can run the last command with Python alone.
+A passing test confirms that the diagnostic was reproduced.
+
+For your own workload, [capture a supported worker](docs/vllm.md) or supply
+[page events](docs/lifetime.md) or [speculative rounds](docs/rollback.md).
+The recording step requires access to the worker or scheduler.
+
 ## What runs where
 
 | When | Tool | What you get |
 | --- | --- | --- |
 | Before a kernel launch | Python [`GuardedKernel`](docs/launch.md) | Check the actual tensor and scalar arguments. Stop the call on a wrong row pitch. |
 | After scheduling | [`check_paged_kv`](docs/paged.md) | Find stale KV slots, duplicate writes and writes into cached prefixes. |
+| In a vLLM worker test | [`capture_vllm`](docs/vllm.md) | Record one runner's slot plans, replace request IDs and replay the batches on a CPU. |
+| Across scheduling steps | [`check_lifetime`](docs/lifetime.md) | Distinguish a delayed write from a legal reuse of the same KV page. |
 | After speculative verification | [`check_speculative`](docs/speculative.md) | Check the accepted branch and the source of the final state copy. |
+| After a draft is rejected | [`check_rollback`](docs/rollback.md) | Detect an old snapshot even if the next round reuses the correct slot. |
 | After a kernel launch | PyTorch and Triton | Compare intermediate states, including padding, against an independent reference. |
 | Before merging an optimization | [Performance comparison](docs/performance.md) and [GitHub Actions](docs/ci.md) | Compare paired runs. Flag a latency regression even if throughput improves. |
 | When reviewing index arithmetic | [Rattle](rattle/src/lib.rt) and [AnTT](rattle/README.md) | Check contracts for row offsets and signed products. Replay the same cases with a compiled implementation. |
 
-The [six functions written in Anthropic's Rattle](rattle/src/lib.rt) passed their
-contracts. Deliberately changing the stride test, i32 boundary or slot
-offset failed verification. The [compiled replay](docs/results/rattle.txt)
-compares against Python on case variants, width controls and physical
-slot calculations. Rattle is optional.
+The [seven functions written in Anthropic's Rattle](rattle/src/lib.rt) passed their
+contracts. Four deliberate mistakes in stride, i32 range, slot offset and
+snapshot generation failed verification. The [compiled replay](docs/results/rattle.txt)
+compares against Python on case variants, width controls, physical slots
+and speculative copies. Rattle is optional.
 Its proofs apply to these arithmetic functions. They do not certify an
 entire Python program or a GPU kernel.
 

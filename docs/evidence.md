@@ -88,14 +88,23 @@ historical failures and passed six controls. The driver then executed the
 rejected inputs on test allocations to confirm the exact expected wrong
 results. See [all eight records](results/launch-cpu.json).
 
+## Reusing a speculative slot
+
+The [two-round CPU test](rollback.md) uses the SGLang Mamba operator under
+the Triton interpreter. The test driver selects either the current or the
+rejected snapshot of slot 10. A continuation produces 52 with the current
+state and 20 with the injected stale state. See the [recorded results](results/rollback-cpu.json).
+The driver controls the copy. This test does not run a model or scheduler.
+
 ## Rattle
 
-The bootstrapped Rattle compiler checked the [six functions](../rattle/src/lib.rt)
-with proofs enabled. Three deliberate errors failed their return goals.
+The bootstrapped Rattle compiler checked the [seven functions](../rattle/src/lib.rt)
+with proofs enabled. Four deliberate errors failed their return goals.
 The mutations compared pitch with active width, accepted 2³¹ in signed
-32 bits or discarded the within-block slot offset. The compiled driver
-matched Python on all 14 fixture variants, four signed-width controls
-and six slot calculations. The driver in 0.1.0 also replayed three
+32 bits, discarded the within-block slot offset or accepted a stale source.
+The compiled driver matched Python on all 14 fixture variants, four
+signed-width controls, six slot calculations and six copy decisions.
+The driver in 0.1.0 also replayed three
 inputs in `examples/views.jsonl`.
 See [selected output](results/rattle.txt) and
 [commands and scope](../rattle/README.md).

@@ -1,5 +1,27 @@
 # Changes
 
+## 0.8.0
+
+- Reduce failing batch, page and speculative traces into standalone Python tests with the original and reduced diagnostics.
+- Add optional replay, lifetime and rollback checks to the GitHub Action.
+- Run the standalone example without site packages in the wheel test workflow.
+
+## 0.7.0
+
+- Check speculative copies across rounds and report stale snapshots at the correct physical slot.
+- Translate SGLang Mamba verify arguments and replay a controlled two-round failure in the CPU interpreter.
+- Check the slot and producer generation together in Rattle and compare six copy decisions with Python.
+
+## 0.6.0
+
+- Track [KV page generations](docs/lifetime.md) through allocation,
+  sharing, detachment and reuse. Flag writes from retired generations.
+
+## 0.5.0
+
+- Capture live block tables and slot plans from a single [vLLM v1 runner](docs/vllm.md).
+- Replay pseudonymous batch records without installing PyTorch, vLLM or CUDA.
+
 ## 0.4.0
 
 - Compare paired latency and throughput measurements with `triton-guard perf`.

@@ -4,7 +4,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from triton_guard import check_layout, check_paged_kv, check_speculative
+from triton_guard import check_layout, check_paged_kv, check_rollback, check_speculative
 from triton_guard.cli import _cases, _records
 
 
@@ -86,6 +86,41 @@ def compare_slots(binary: Path) -> None:
     print(f"Matched {len(records)} physical slot calculations")
 
 
+def compare_copies(binary: Path) -> None:
+    # A valid address alone does not identify the producer of a snapshot.
+    cases = [
+        (1, 8, 8, 10),
+        (1, 8, 7, 10),
+        (1, 8, 9, 10),
+        (1, 8, 8, 9),
+        (1, 8, 8, 2),
+        (2**32 - 1, 2**32 - 1, 2**32 - 1, (2**32 - 1) * 8 + 2),
+    ]
+    for row, current, source, slot in cases:
+        key = dict(step=5, request="r0", row=row, generation=current)
+        result = check_rollback(
+            [
+                dict(**key, op="verify", capacity=8, parents=[-1, 0, 0, 2]),
+                dict(**key, op="resolve", accepted=[0, 2]),
+                dict(**key, op="copy", source_generation=source, slot=slot),
+            ]
+        )
+        args = [row, 8, 2, current, source, slot]
+        run = subprocess.run(
+            [binary, "copy", *map(str, args)],
+            check=True,
+            text=True,
+            stdout=subprocess.PIPE,
+            timeout=30,
+        )
+        if run.stdout.strip() != str(result.ok).lower():
+            raise ValueError(f"copy {args}: got {run.stdout!r}, python={result.kind}")
+        print(
+            f"row {row}  slot {slot}  generation {current}  source {source}  {result.kind}"
+        )
+    print(f"Matched {len(cases)} speculative copy decisions")
+
+
 def main(binary: Path, path: str | None = None) -> None:
     if path is not None:
         count = 0
@@ -114,6 +149,7 @@ def main(binary: Path, path: str | None = None) -> None:
             compare(binary, f"i{bits} {rows} rows", spec, outcome)
     print("Matched 4 width controls")
     compare_slots(binary)
+    compare_copies(binary)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,29 @@
+{
+  "device": "cpu",
+  "interpreter": true,
+  "versions": {
+    "python": "3.13.13",
+    "torch": "2.14.0+cu130",
+    "triton": "3.8.0",
+    "cuda": "13.0"
+  },
+  "revision": "c0bdbb306b2c60557e2516b0d419eb293544a494",
+  "injected_stale_copy": true,
+  "results": [
+    {
+      "source_generation": 7,
+      "slot": 10,
+      "verdict": "stale_source",
+      "next_output": 20.0,
+      "passed": true
+    },
+    {
+      "source_generation": 8,
+      "slot": 10,
+      "verdict": "ok",
+      "next_output": 52.0,
+      "passed": true
+    }
+  ],
+  "passed": true
+}

@@ -13,9 +13,14 @@ from typing import Any
 from . import __version__
 from .certificates import export_certificates
 from .layout import check_layout
+from .lifetime import check_lifetime
 from .paged import check_paged_kv
 from .perf import compare_performance
+from .repro import minimize
+from .rollback import check_rollback
 from .speculative import check_speculative
+from .trace import read_events, replay
+from .trace import unique_fields as _unique_fields
 
 
 def _cases() -> list[dict[str, Any]]:
@@ -73,15 +78,6 @@ def _check(params: dict[str, Any], as_json: bool) -> int:
         elif result.kind == "overflow":
             print("Check the index width before the row multiplication.")
     return int(not result.ok)
-
-
-def _unique_fields(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-    fields: dict[str, Any] = {}
-    for key, value in pairs:
-        if key in fields:
-            raise ValueError(f"duplicate field {key!r}")
-        fields[key] = value
-    return fields
 
 
 def _records(path: str) -> Iterator[dict[str, Any]]:
@@ -150,6 +146,22 @@ def main(argv: list[str] | None = None) -> int:
     demo = commands.add_parser("demo", help="Replay reduced SGLang and vLLM cases")
     demo.add_argument("case", nargs="?", help="One case ID, e.g. sglang-51164")
     demo.add_argument("--json", action="store_true")
+    reduce = commands.add_parser(
+        "minimize", help="Export a smaller, standalone CPU test for a failing trace"
+    )
+    reduce.add_argument(
+        "path",
+        nargs="?",
+        help="Batch, lifetime or rollback JSON Lines, - for stdin, omit for a demo",
+    )
+    reduce.add_argument("--out", required=True, help="New directory for the test")
+    reduce.add_argument(
+        "--budget",
+        type=int,
+        default=256,
+        help="Max trial replays of a history (default 256)",
+    )
+    reduce.add_argument("--json", action="store_true")
     check = commands.add_parser("check", help="Check a single view, in elements")
     for field, label in (
         ("rows", "Number of live rows"),
@@ -204,12 +216,50 @@ def main(argv: list[str] | None = None) -> int:
         help="Allowed regression per metric in percent (default 5)",
     )
     perf.add_argument("--json", action="store_true")
+    traces: dict[str, tuple[Callable[..., Any], str]] = {
+        "rollback": (
+            check_rollback,
+            "Check speculative state copies across verify rounds",
+        ),
+        "lifetime": (
+            check_lifetime,
+            "Check KV page ownership and delayed writes across steps",
+        ),
+        "replay": (
+            replay,
+            "Check a pseudonymous batch trace captured with TraceWriter",
+        ),
+    }
+    for command, (_, help_text) in traces.items():
+        trace = commands.add_parser(command, help=help_text)
+        trace.add_argument("path", help="JSON Lines file or - for standard input")
+        trace.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
     try:
         if args.command == "demo":
             return _demo(args)
+        if args.command == "minimize":
+            info = minimize(args.path, args.out, budget=args.budget)
+            if args.json:
+                print(json.dumps(info))
+            else:
+                print(
+                    f"{info['reduced']['kind']}  {info['events_before']} -> {info['events_after']} records"
+                )
+                if info["limit_reached"]:
+                    print(
+                        "Trial budget exhausted. The exported trace still reproduces the failure."
+                    )
+                print(f'Run python -B -S "{Path(args.out) / "test_repro.py"}"')
+            return 0
         if args.command == "perf":
             return _perf(args)
+        if args.command in traces:
+            report = traces[args.command][0](read_events(args.path))
+            print(json.dumps(report.as_dict()) if args.json else report)
+            if report.kind == "incomplete":
+                return 2
+            return int(not report.ok)
         if args.command in checks:
             return _batch(args.path, checks[args.command][0])
         if args.command == "certify":

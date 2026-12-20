@@ -9,19 +9,24 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from triton_guard import (
     check_layout,
+    check_lifetime,
     check_paged_kv,
+    check_rollback,
     check_speculative,
     compare_performance,
+    read_events,
+    replay,
 )
 from triton_guard.cli import _records, _unique_fields
 
 
-def report(label, total, errors):
-    print(f"{label}  {total} checked  {errors} failed")
+def report(label, total, errors, *, incomplete=False):
+    suffix = ", 1 incomplete" if incomplete else ""
+    print(f"{label}  {total} checked  {errors} failed{suffix}")
     summary = os.getenv("GITHUB_STEP_SUMMARY")
     if summary:
         with Path(summary).open("a", encoding="utf-8") as stream:
-            stream.write(f"- **{label}** checked {total}, failed {errors}\n")
+            stream.write(f"- **{label}** checked {total}, failed {errors}{suffix}\n")
 
 
 def load_report(filename):
@@ -37,6 +42,7 @@ def run():
         raise ValueError("performance comparison requires both baseline and candidate")
     jobs = 0
     failed = 0
+    incomplete = False
     for label, checker in [
         ("layouts", check_layout),
         ("paged", check_paged_kv),
@@ -60,6 +66,28 @@ def run():
                     print(f"{label} line {total} {ascii(name)}  {result}")
         report(label, total, errors)
         failed += errors
+    # A file represents one ordered trace. Checking records independently
+    # would lose the allocations and earlier rounds needed for replay.
+    for label, checker in [
+        ("replay", replay),
+        ("lifetime", check_lifetime),
+        ("rollback", check_rollback),
+    ]:
+        filename = os.getenv("TG_" + label.upper())
+        if not filename:
+            continue
+        jobs += 1
+        try:
+            result = checker(read_events(Path(filename).resolve()))
+        except (TypeError, ValueError, OSError) as exc:
+            raise ValueError(f"{label} trace {exc}") from exc
+        if not result.ok:
+            print(f"{label}  {result}")
+        missing = result.kind == "incomplete"
+        errors = int(not result.ok and not missing)
+        report(label, 1, errors, incomplete=missing)
+        failed += errors
+        incomplete |= missing
     if baseline and candidate:
         jobs += 1
         result = compare_performance(
@@ -73,7 +101,7 @@ def run():
         failed += errors
     if not jobs:
         raise ValueError("provide at least one trace or a pair of performance reports")
-    return int(bool(failed))
+    return 2 if incomplete else int(bool(failed))
 
 
 if __name__ == "__main__":

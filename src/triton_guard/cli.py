@@ -16,6 +16,7 @@ from .layout import check_layout
 from .lifetime import check_lifetime
 from .paged import check_paged_kv
 from .perf import compare_performance
+from .rollback import check_rollback
 from .speculative import check_speculative
 from .trace import read_events, replay
 from .trace import unique_fields as _unique_fields
@@ -199,6 +200,10 @@ def main(argv: list[str] | None = None) -> int:
     )
     perf.add_argument("--json", action="store_true")
     traces: dict[str, tuple[Callable[..., Any], str]] = {
+        "rollback": (
+            check_rollback,
+            "Check speculative state copies across verify rounds",
+        ),
         "lifetime": (
             check_lifetime,
             "Check KV page ownership and delayed writes across steps",

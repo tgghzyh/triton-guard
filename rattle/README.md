@@ -6,7 +6,7 @@ A kernel that uses the live width as its pitch starts it at element 2.
 Both addresses fit in memory, so a bounds check alone misses the error.
 
 This small [Rattle](https://github.com/anthropics/rattle) library states
-six properties of that address calculation. Layout offsets count **elements**.
+seven contracts for address arithmetic and snapshot selection. Layout offsets count **elements**.
 Rows start at zero, the innermost stride is one and dimensions are `u32`.
 Here `stride` is the physical distance between row starts and `pitch` is
 the distance the kernel uses.
@@ -19,6 +19,7 @@ the distance the kernel uses.
 | `wide_product` | Any `u32` row and pitch | Computes their exact product by widening to `u64` first. |
 | `product_fits` | A `u64` product and width 32 or 64 | Accepts exactly the products below the corresponding signed limit. |
 | `physical_slot` | A physical block, capacity and offset in `u32`, with offset below capacity | Computes the exact flattened slot in `u64` and keeps it within this block. |
+| `copy_matches` | The final accepted node is known and below capacity | Accepts a copy exactly when both its physical slot and producer generation match. |
 
 The row-1 witness is useful because row 0 starts at zero for any pitch.
 When only one row is live, changing the pitch alone cannot move an access.
@@ -97,15 +98,16 @@ bash rattle/check.sh ../anthropics-rattle
 
 For later runs only the last command is needed. The script copies the
 library into a temporary package in the writable Rattle checkout. It
-builds the library with proofs enabled, then tests three independent changes
+builds the library with proofs enabled, then tests four independent changes
 to the copy. Replacing `pitch == stride` with `pitch == active` accepts
 the packed pitch. Replacing `product < 2147483648` with `product <= 2147483648`
 accepts the first overflowing i32 product. Dropping the within-block offset
-selects the first slot for every token. The script requires a return-goal
+selects the first slot for every token. Testing only for future generations
+allows old snapshots to pass. The script requires a return-goal
 failure for the corresponding function in each build. A compiler crash or
 an unrelated build error fails the check. Check the script's exit code for
 the combined result. The [selected output](../docs/results/rattle.txt)
-includes all three expected rejections.
+includes all four expected rejections.
 
 ## Replay the fixtures with a Rattle executable
 
@@ -138,6 +140,11 @@ Python checks the values against a paged KV append and, for the five small
 offsets, a speculative copy. The slot theorem assumes that callers already
 selected the right physical block and offset. It does not prove prefix
 ownership, parent selection or safe concurrent access.
+
+Six additional comparisons exercise the final [copy decision](../docs/rollback.md).
+They cover current, stale and future sources, a discarded node, a different
+row and the largest `u32` row. The proof assumes the caller supplies the
+actual producer tag and the selected node.
 
 The default run also checks the last safe row and the first overflowing
 row for two pitches, 1 with signed 32 bits and 2³² − 1 with signed 64 bits.

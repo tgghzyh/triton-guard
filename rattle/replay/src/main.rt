@@ -5,6 +5,18 @@
 fn main() {
     let mut args = std::env::args().skip(1);
     let first = args.next().unwrap();
+    if first.as_str() == "copy" {
+        let row: u32 = args.next().unwrap().parse().unwrap();
+        let capacity: u32 = args.next().unwrap().parse().unwrap();
+        let node: u32 = args.next().unwrap().parse().unwrap();
+        let current: u32 = args.next().unwrap().parse().unwrap();
+        let source: u32 = args.next().unwrap().parse().unwrap();
+        let slot: u64 = args.next().unwrap().parse().unwrap();
+        assert!(node < capacity);
+        let valid = rowguard::copy_matches(row, capacity, node, current, source, slot);
+        println!("{valid}");
+        return;
+    }
     if first.as_str() == "slot" {
         let block: u32 = args.next().unwrap().parse().unwrap();
         let capacity: u32 = args.next().unwrap().parse().unwrap();

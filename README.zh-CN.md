@@ -26,10 +26,11 @@
 | 在 vLLM 工作进程里调试 | 用 [`capture_vllm`](docs/vllm.md) 记录单个运行器准备的页表和槽位，替换请求标识，再用 CPU 回放。 |
 | 同一物理页反复释放与分配 | 用 [`check_lifetime`](docs/lifetime.md) 检查跨步事件，识别旧请求的迟到写入。缺少关键记录时返回证据不足。 |
 | 投机解码接受的候选数量不同 | 用 [`check_speculative`](docs/speculative.md) 核对树上路径和最终状态的拷贝来源。 |
+| 回滚后复用了相同的缓存槽位 | 用 [`check_rollback`](docs/rollback.md) 核对实际拷贝的状态属于哪一轮。 |
 | 提交性能优化前，担心吞吐提升掩盖延迟退化 | 用 [`compare_performance`](docs/performance.md) 对比同硬件、同负载的多次测量，把超出阈值的指标列入 CI 报告。 |
 | 评审索引公式，需要把正确性假设说清楚 | 用 [Rattle 编写的函数](rattle/src/lib.rt)验证行内偏移、先扩位再乘法和位宽判断。使用 AnTT 检查具体布局的证明。 |
 
-我们用 Anthropic 的 [Rattle](https://github.com/anthropics/rattle) 写了 6 个有契约的函数和一个独立回放程序。正确版本通过验证，故意改错行跨度、位宽边界、槽位偏移的三个版本都被拒绝。[编译后的程序](docs/results/rattle.txt)可以与 Python 交叉核对实际偏移。日常使用无需安装 Rattle。证明只覆盖相应的算术函数和假设。
+我们用 Anthropic 的 [Rattle](https://github.com/anthropics/rattle) 写了 7 个有契约的函数和一个独立回放程序。正确版本通过验证，故意改错行跨度、位宽边界、槽位偏移和状态代次的四个版本都被拒绝。[编译后的程序](docs/results/rattle.txt)可以与 Python 交叉核对偏移和拷贝判断。日常使用无需安装 Rattle。证明只覆盖相应的函数和假设。
 
 ## 一分钟体验
 

@@ -71,3 +71,19 @@ pub fn product_fits(product: u64, bits: u32) -> bool
         product < 9223372036854775808
     }
 }
+
+/// A final state copy needs the accepted slot and the current round.
+/// The caller establishes that node is on the accepted path.
+#[total]
+pub fn copy_matches(row: u32, capacity: u32, node: u32, current: u32, source: u32, slot: u64) -> bool
+    requires { node < capacity }
+    ensures {
+        (result ≡ true → (source ≡ current) × (slot ≡ row * capacity + node)) ×
+        (source ≡ current → slot ≡ row * capacity + node → result ≡ true)
+    }
+{
+    if source != current {
+        return false;
+    }
+    slot == physical_slot(row, capacity, node)
+}

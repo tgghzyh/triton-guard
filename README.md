@@ -34,15 +34,16 @@ sequential and tree verification. The numbers are operator values.
 | In a vLLM worker test | [`capture_vllm`](docs/vllm.md) | Record one runner's slot plans, replace request IDs and replay the batches on a CPU. |
 | Across scheduling steps | [`check_lifetime`](docs/lifetime.md) | Distinguish a delayed write from a legal reuse of the same KV page. |
 | After speculative verification | [`check_speculative`](docs/speculative.md) | Check the accepted branch and the source of the final state copy. |
+| After a draft is rejected | [`check_rollback`](docs/rollback.md) | Detect an old snapshot even if the next round reuses the correct slot. |
 | After a kernel launch | PyTorch and Triton | Compare intermediate states, including padding, against an independent reference. |
 | Before merging an optimization | [Performance comparison](docs/performance.md) and [GitHub Actions](docs/ci.md) | Compare paired runs. Flag a latency regression even if throughput improves. |
 | When reviewing index arithmetic | [Rattle](rattle/src/lib.rt) and [AnTT](rattle/README.md) | Check contracts for row offsets and signed products. Replay the same cases with a compiled implementation. |
 
-The [six functions written in Anthropic's Rattle](rattle/src/lib.rt) passed their
-contracts. Deliberately changing the stride test, i32 boundary or slot
-offset failed verification. The [compiled replay](docs/results/rattle.txt)
-compares against Python on case variants, width controls and physical
-slot calculations. Rattle is optional.
+The [seven functions written in Anthropic's Rattle](rattle/src/lib.rt) passed their
+contracts. Four deliberate mistakes in stride, i32 range, slot offset and
+snapshot generation failed verification. The [compiled replay](docs/results/rattle.txt)
+compares against Python on case variants, width controls, physical slots
+and speculative copies. Rattle is optional.
 Its proofs apply to these arithmetic functions. They do not certify an
 entire Python program or a GPU kernel.
 

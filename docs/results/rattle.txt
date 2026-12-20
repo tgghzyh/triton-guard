@@ -3,6 +3,7 @@ Positive check passed
 Negative check passed for row_one_matches
 Negative check passed for product_fits
 Negative check passed for physical_slot
+Negative check passed for copy_matches
 
 sglang-51164 before  layout  last row product 64
 sglang-51164 after  ok  last row product 128
@@ -31,6 +32,13 @@ block 8  capacity 4  offset 2  slot 34
 block 2147483648  capacity 16  offset 3  slot 34359738371
 block 4294967295  capacity 4294967295  offset 4294967294  slot 18446744069414584319
 Matched 6 physical slot calculations
+row 1  slot 10  generation 8  source 8  ok
+row 1  slot 10  generation 8  source 7  stale_source
+row 1  slot 10  generation 8  source 9  future_source
+row 1  slot 9  generation 8  source 8  rolled_back
+row 1  slot 2  generation 8  source 8  wrong_row
+row 4294967295  slot 34359738362  generation 4294967295  source 4294967295  ok
+Matched 6 speculative copy decisions
 
 0.1.0 user file replay
 mamba-live-steps  layout  last row product 4

@@ -1,5 +1,11 @@
 # Changes
 
+## 0.7.0
+
+- Check speculative copies across rounds and report stale snapshots at the correct physical slot.
+- Translate SGLang Mamba verify arguments and replay a controlled two-round failure in the CPU interpreter.
+- Check the slot and producer generation together in Rattle and compare six copy decisions with Python.
+
 ## 0.6.0
 
 - Track [KV page generations](docs/lifetime.md) through allocation,

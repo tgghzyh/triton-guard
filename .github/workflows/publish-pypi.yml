@@ -1,0 +1,46 @@
+name: Publish Triton Guard 1.0.0 to PyPI
+
+on: workflow_dispatch
+
+permissions: {}
+
+concurrency:
+  group: pypi-triton-guard-1.0.0
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'tgghzyh/triton-guard' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment:
+      name: pypi
+      url: https://pypi.org/project/triton-guard/1.0.0/
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Verify the release commit and both approved distributions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo=tgghzyh/triton-guard
+          sha=$(gh api "repos/$repo/commits/refs/tags/v1.0.0" --jq '.sha')
+          test "$sha" = f460f7487deeb8279b4b3379e6e0ad7abb58d269
+          stable=$(gh release view v1.0.0 --repo "$repo" --json isDraft,isPrerelease \
+            --jq '(.isDraft == false and .isPrerelease == false)')
+          test "$stable" = true
+          mkdir dist
+          gh release download v1.0.0 --repo "$repo" --dir dist \
+            --pattern triton_guard-1.0.0-py3-none-any.whl \
+            --pattern triton_guard-1.0.0.tar.gz
+          cd dist
+          sha256sum --check --strict <<'SUMS'
+          d2b9c9df4dfe8576df512c84237e8df135c0d30ddbb9e34b2e8559220c89237d  triton_guard-1.0.0-py3-none-any.whl
+          78b152c7d8169d23dfe01133bb502a7156070ffbfce679b4a2ddef5d9c08f689  triton_guard-1.0.0.tar.gz
+          SUMS
+
+      - name: Publish the verified files with Trusted Publishing
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3

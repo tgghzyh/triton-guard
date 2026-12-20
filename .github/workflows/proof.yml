@@ -38,4 +38,6 @@ jobs:
         working-directory: guard
         env:
           ANTT_BIN: ${{ github.workspace }}/upstream/antt/target/release/antt
-        run: python3 -u ci/check_proofs.py
+        run: |
+          python3 -u ci/check_proofs.py
+          python3 -u ci/check_models.py --all-captures

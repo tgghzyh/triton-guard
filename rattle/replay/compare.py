@@ -1,5 +1,6 @@
 """Compare the Rattle driver with Python using fixtures or trusted JSON Lines."""
 
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -235,6 +236,24 @@ def compare_history(binary: Path) -> None:
     print(f"Matched {len(stamps)} generation comparisons")
 
 
+def compare_models(binary: Path) -> None:
+    rows = json.loads(Path(__file__).with_name("model-cases.json").read_text("utf-8"))
+    args = [str(arg) for name, values, _ in rows for arg in (name, *values)]
+    expected = [str(answer).lower() for _, _, answer in rows]
+    run = subprocess.run(
+        [binary, *args], check=True, text=True, stdout=subprocess.PIPE, timeout=30
+    )
+    actual = run.stdout.splitlines()
+    if not rows or len(actual) != len(rows):
+        raise ValueError(
+            f"expected {len(rows)} history decisions, observed {len(actual)}"
+        )
+    for i, (want, got) in enumerate(zip(expected, actual, strict=True)):
+        if got != want:
+            raise ValueError(f"{rows[i]}: expected {want}, got {got!r}")
+    print(f"Matched {len(rows)} history controls in one batch")
+
+
 def main(binary: Path, path: str | None = None) -> None:
     if path is not None:
         count = 0
@@ -266,6 +285,7 @@ def main(binary: Path, path: str | None = None) -> None:
     compare_copies(binary)
     compare_history(binary)
     compare_conflicts(binary)
+    compare_models(binary)
 
 
 if __name__ == "__main__":

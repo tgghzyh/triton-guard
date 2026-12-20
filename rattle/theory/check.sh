@@ -50,3 +50,21 @@ reject bad_reuse <<'ANTT'
 bad_reuse : (producer current : ℕ) → producer < current → Equal producer current
 bad_reuse producer current earlier = omega
 ANTT
+
+reject bad_endpoint <<'ANTT'
+
+bad_endpoint : Equal (3 * 16 + 15) (4 * 16 + 15)
+bad_endpoint = omega
+ANTT
+
+reject bad_increment <<'ANTT'
+
+bad_increment : (tag : ℕ) → Equal (tag + 2) (tag + 1)
+bad_increment tag = omega
+ANTT
+
+reject bad_path <<'ANTT'
+
+bad_path : (child : ℕ) → child < child
+bad_path child = omega
+ANTT

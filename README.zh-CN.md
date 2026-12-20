@@ -1,34 +1,52 @@
 # Triton Guard
 
-**用 [Rattle](rattle/README.md) 形式化验证 AI 推理中的缓存正确性。** 两个请求的写入地址都合法，也可能覆盖彼此的 KV 缓存。Triton Guard 从推理记录中提取反例，用 AnTT 证明地址和时序关系，再用带契约的 Rattle 函数复核判定。
+**用 [Rattle](rattle/README.md) 形式化验证 AI 推理中的缓存正确性。** 两个请求可以共用 KV 页，直到其中一个请求要写入自己的新页。即使页表完全正确，复制时少拷一个元素，后续推理也可能读到错误数据。Triton Guard 从记录提取状态变化，用 AnTT 检查数学命题，再用经过契约验证的 Rattle 函数复核判定。
 
-[English](README.md) · [快速上手](#快速上手) · [项目架构](docs/architecture.md) · [实验数据](docs/evidence.md) · [持续集成](docs/ci.md) · [兼容性](docs/compatibility.md) · [版本记录](CHANGELOG.md)
+[English](README.md) · [快速上手](#快速上手) · [形式化验证](docs/trace-proofs.md) · [项目架构](docs/architecture.md) · [实验数据](docs/evidence.md) · [持续集成](docs/ci.md) · [版本记录](CHANGELOG.md)
 
-[验证结果](docs/results/proofs.txt) · **11 个 Rattle 函数契约通过验证** · **8 个故意改错的实现全部被拒绝** · [四类缓存反例](docs/proofs.md)
+[验证记录](docs/results/verification-2.md) · **19 个 Rattle 函数契约通过** · **16 个错误实现被拒绝** · **20 份 A10 记录完成复核**
 
 ## 快速上手
 
-### 从源码验证一次前缀覆盖
-
-在[三步样例](examples/prefix-overwrite.jsonl)里，`r0` 暂停后，`r1` 写入槽位 8。等 `r0` 恢复时，它仍依赖槽位 8 和 9。单看每一步，写入地址都符合页表。把三步放在一起，才能判断这次写入覆盖了仍在使用的前缀。
-
-请在仓库根目录使用 Python 3.10 或更新版本运行。下面的证据命令从 1.2 开始提供。
+在仓库根目录使用 Python 3.10 或更新版本的虚拟环境，先验证一次正常复制。以下命令需要 2.0 源码，无需 GPU 或推理框架。
 
 ```sh
 python -m pip install .
-triton-guard minimize examples/prefix-overwrite.jsonl --continuity --out paused
-triton-guard certify --bundle paused --out proof
-triton-guard verify-proof proof --against examples/prefix-overwrite.jsonl --json
+triton-guard sample ownership --out copy.jsonl
+triton-guard prove copy.jsonl --model ownership --out proof
+triton-guard check-proof proof --against copy.jsonl --model ownership --json
 ```
 
-这一步在 CPU 上重新缩减记录、核对证据。预期 `original` 为 `matched`，`antt` 和 `rattle` 都是 `not_run`，`full_check` 为 `false`。要完成形式化检查，请先[构建固定版本的工具](docs/proofs.md#run-the-formal-checks)，再运行
+最后一步从原始记录重建证据。预期 `kind` 为 `ok`。只运行 Python 时，`full_check` 为 `false`。
+
+换一份只把第二个目标元素从 42 改为 0 的记录，核对是否能复现复制错误。
 
 ```sh
-triton-guard verify-proof proof --against examples/prefix-overwrite.jsonl \
+triton-guard sample copy-mismatch --out short.jsonl
+triton-guard prove short.jsonl --model ownership --out broken
+triton-guard check-proof broken --against short.jsonl --expect copy_mismatch
+```
+
+去掉 `--expect copy_mismatch` 后，工具默认要求记录正常，这次检查就会以状态码 1 失败。每次导出请用新路径。
+
+### 强制执行形式化验证
+
+先[构建固定版本的工具链](docs/trace-proofs.md#build-and-check-the-tools)，再执行
+
+```sh
+triton-guard check-proof proof --against copy.jsonl --model ownership \
   --antt "$ANTT_BIN" --rattle "$RATTLE_BIN" --require-formal --json
 ```
 
-成功时 `full_check` 为 `true`，说明在[记录假设](docs/proofs.md#what-the-result-means)下，这个冲突确实成立。GPU 实际写入的值和模型最终输出仍需单独观测。
+只有 AnTT 接受全部重建的声明，且编译后的 Rattle 程序对证据和对照都给出正确结果，`full_check` 才会为 `true`。库契约单独验证。记录采集、Python 事件解释和工具链仍属于可信部分。
+
+| 要验证的性质 | 模型参数 | 可用的错误样例 |
+| --- | --- | --- |
+| [多次追加后旧前缀是否仍然有效](docs/prefix-model.md) | `prefix` | `prefix-overwrite` |
+| [共享页、代次和写时复制是否正确](docs/ownership-model.md) | `ownership` | `copy-mismatch` |
+| [投机解码接受路径和最终复制是否一致](docs/speculation-model.md) | `speculation` | `invalid-path` 或 `stale-source` |
+
+需要把故障缩成更小的复现用例时，可使用[反例证据](docs/proofs.md)。
 
 ### 用已发布的版本复现迟到写入
 

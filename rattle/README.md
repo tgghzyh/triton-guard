@@ -22,7 +22,7 @@ A kernel that uses the live width as its pitch starts it at element 2.
 Both addresses fit in memory, so a bounds check alone misses the error.
 
 This small [Rattle](https://github.com/anthropics/rattle) library states
-eleven contracts for address arithmetic, page history and snapshot selection.
+nineteen contracts for address arithmetic, page history and snapshot selection.
 Layout offsets count **elements**.
 Rows start at zero, the innermost stride is one and dimensions are `u32`.
 Here `stride` is the physical distance between row starts and `pitch` is
@@ -41,6 +41,27 @@ the distance the kernel uses.
 | `same_slot` | An offset present in both pages with the same capacity | Compares the two physical addresses and accepts an unchanged page. |
 | `generation_matches` | A producer generation and a current generation supplied by the caller | Accepts exactly the current generation. |
 | `copy_matches` | The final accepted node is known and below capacity | Accepts a copy exactly when both its physical slot and producer generation match. |
+
+The trace models add eight decisions. Each uses unsigned 32-bit inputs.
+An equal generation identifies one allocation in a pool. A write requires
+an exclusive, writable page. For a detach, supply the entire observed
+copy range. Parent codes use zero for the pre-draft state.
+
+| Function | Property |
+| --- | --- |
+| `prefix_transition` | The next step is later, starts at the previous length, never shrinks and reports zero remapped pages and overwritten slots. |
+| `write_permitted` | A current ticket names the sole holder of an unfrozen page. |
+| `reference_valid` | A live page has a matching generation and the caller is absent for a join or present for a use. |
+| `page_reusable` | No references remain and the next tag is exactly the old tag plus one, evaluated without wrapping. |
+| `cow_cell` | Distinct pages have identical observed source, retained and copied words. |
+| `round_action` | Actor, tag and phase agree with the requested action. Phase is at most 2 and action is 0 or 1. |
+| `accepted_edge` | Within a nonempty draft, the child is live and its encoded parent precedes it and matches the last accepted code. |
+| `resolution_complete` | A nonempty accepted path requires one copy. Empty acceptance requires zero copies. |
+
+The [sequence lemmas](theory/src/Lib.antt) give inductive consequences
+of adjacent page, generation and node comparisons. The
+[model guide](../docs/trace-proofs.md) describes how these facts relate
+to a recorded history.
 
 The row-1 witness is useful because row 0 starts at zero for any pitch.
 When only one row is live, changing the pitch alone cannot move an access.
@@ -133,20 +154,14 @@ bash rattle/check.sh ../anthropics-rattle
 
 For later runs only the last command is needed. The script copies the
 library into a temporary package in the writable Rattle checkout. It
-builds the library with proofs enabled, then tests eight independent changes
-to the copy. Replacing `pitch == stride` with `pitch == active` accepts
-the packed pitch. Replacing `product < 2147483648` with `product <= 2147483648`
-accepts the first overflowing i32 product. Dropping the within-block offset
-selects the first slot for every token. Testing only for future generations
-allows old snapshots to pass. The other four changes include the end
-of the cached prefix, allow a write in the owner's previous step, compare
-a historical page with itself after a remap, or accept a producer older
-than the current allocation. The script requires a return-goal
-failure for the corresponding function in each build. A compiler crash or
-an unrelated build error fails the check. Check the script's exit code for
-the combined result. The [selected output](../docs/results/rattle.txt)
-records the original four rejections. Both build scripts default to two
-Bazel jobs. Set `RATTLE_JOBS` to select a different limit.
+builds the library with proofs enabled and checks sixteen independent
+changes. For example, relaxing the strict step comparison allows a write
+in the owner's previous step. Comparing the retained word twice loses the
+check on the destination. Dropping the equality on the last accepted
+parent admits an invalid branch. Every mutation must leave an unsatisfied
+return goal in the named function. A parser failure or an unrelated
+compiler error fails the script. Both builds default to two Bazel jobs.
+Set `RATTLE_JOBS` to select a different limit.
 
 ## Replay the fixtures with a Rattle executable
 
@@ -202,6 +217,10 @@ must cover the live width. For strides above the signed i32 maximum the
 driver uses `wide_product` to obtain the start of row 1. The parser,
 printed output, Python classification and mapping to the kernels have no
 functional proof. This replay tests agreement on a finite corpus.
+
+The driver accepts several fixed-arity operations in one invocation,
+preserving output order. The [48 additional controls](replay/model-cases.json)
+exercise all eight new decisions in a single batch.
 
 ## Check a single history decision
 

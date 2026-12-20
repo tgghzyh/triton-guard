@@ -1,5 +1,13 @@
 # Triton Guard architecture
 
+The [trace proof CLI](trace-proofs.md) builds and checks complete
+recordings. Its three extractors cover [prefix transitions](prefix-model.md),
+[ownership](ownership-model.md) and [speculative paths](speculation-model.md).
+The verifier derives the obligations again from the supplied recording.
+It deduplicates arithmetic claims, checks each AnTT project and compares
+every output in ordered Rattle batches. A separate policy compares the
+observed kind with the user's expected kind.
+
 The verification boundary is the [Rattle library](../rattle/src/lib.rt).
 Its contracts specify which arithmetic and history decisions hold for every
 input satisfying their preconditions. [AnTT](proofs.md) also checks concrete

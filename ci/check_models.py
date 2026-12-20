@@ -1,0 +1,86 @@
+"""Check bundled traces against independently declared outcomes, with real tools."""
+
+import argparse
+import json
+import os
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+
+from triton_guard import check_proof, prove_trace  # noqa: E402
+
+CASES = (
+    ("prefix", "prefix-model", "ok"),
+    ("prefix", "prefix-model-bad", "prefix_overwrite"),
+    ("prefix", "prefix-overwrite", "prefix_overwrite"),
+    ("prefix", "page-changed", "page_changed"),
+    ("ownership", "ownership-model", "ok"),
+    ("ownership", "ownership-model-fault", "copy_mismatch"),
+    ("ownership", "lifetime", "stale_write"),
+    ("speculation", "speculation-model", "ok"),
+    ("speculation", "speculation-model-path", "path"),
+    ("speculation", "rollback", "stale_source"),
+)
+
+
+def examples(all_captures):
+    for model, label, kind in CASES:
+        yield model, ROOT / "examples" / (label + ".jsonl"), kind
+    for workload in ("short", "boundary"):
+        directory = ROOT / "docs/results" / ("vllm-" + workload)
+        for i in range(10 if all_captures else 1):
+            yield "prefix", directory / f"capture-{i}.jsonl", "ok"
+
+
+def check(all_captures, require_formal):
+    antt = os.getenv("ANTT_BIN")
+    rattle = os.getenv("RATTLE_BIN")
+    if not antt or (require_formal and not rattle):
+        raise SystemExit("set ANTT_BIN and, for full verification, RATTLE_BIN")
+    for model, recording, expected in examples(all_captures):
+        with TemporaryDirectory() as tmp:
+            proof = Path(tmp) / "proof"
+            generated = prove_trace(recording, proof, model=model)
+            if generated.kind != expected:
+                raise RuntimeError(f"{recording} expected {expected}, got {generated}")
+            result = check_proof(
+                proof,
+                model=model,
+                against=recording,
+                expect=expected,
+                antt=antt,
+                rattle=rattle,
+                require_formal=require_formal,
+            )
+            if (
+                not result.ok
+                or result.antt != "passed"
+                or result.full_check != bool(rattle)
+            ):
+                raise RuntimeError(f"{recording} failed verification: {result}")
+            print(
+                json.dumps(
+                    dict(
+                        recording=recording.relative_to(ROOT).as_posix(),
+                        **result.as_dict(),
+                    )
+                ),
+                flush=True,
+            )
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--all-captures", action="store_true", help="Include all 20 A10 captures"
+    )
+    parser.add_argument(
+        "--require-formal",
+        action="store_true",
+        help="Require both AnTT and the Rattle driver",
+    )
+    args = parser.parse_args()
+    check(args.all_captures, args.require_formal)

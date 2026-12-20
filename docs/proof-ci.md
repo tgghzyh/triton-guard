@@ -35,6 +35,11 @@ It requires exit code 1 and a failed proof for the named goal. This
 prevents a changed file check, syntax error or missing compiler from
 counting as a successful rejection. The original examples stay unchanged.
 
+The workflow then runs [the model checks](../ci/check_models.py) on
+ten clean and faulty fixtures and twenty recorded A10 traces. The
+[full local procedure](trace-proofs.md#build-and-check-the-tools) also
+checks the Rattle library, mutant rejection and compiled replay.
+
 ## Run the same checks locally
 
 Use a trusted source checkout on an isolated x86-64 Linux machine with

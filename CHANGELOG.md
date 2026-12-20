@@ -1,6 +1,18 @@
 # Changes
 
-## 1.2.0 (unreleased)
+## 2.0.0 (unreleased)
+
+- Export evidence from an original recording with `prove`, then use [check-proof](docs/trace-proofs.md) as a CI gate. It requires a clean recording by default. Use a precise expected diagnosis to test a fault.
+- Ship seven JSONL samples, a batched Rattle driver, a complete local formal verification script and AnTT automation for 30 traces.
+- Retain the 1.x APIs for reduced failures. See [migration](docs/compatibility.md).
+
+### Development milestones included in 2.0
+
+- **1.5** checks [speculative acceptance paths](docs/speculation-model.md), final copies and producer generations.
+- **1.4** checks [ownership and copy-on-write](docs/ownership-model.md), including synchronized source and destination observations.
+- **1.3** checks [multi-page prefixes](docs/prefix-model.md) across recorded appends.
+
+## 1.2.0 (merged)
 
 - Check prefix conflicts, page continuity and generation decisions with [Rattle contracts](rattle/README.md).
 - Export [proof evidence](docs/proofs.md) for overwritten prefixes, changed pages, delayed writes and stale speculative copies. Rebuild it from recordings with `verify-proof`.

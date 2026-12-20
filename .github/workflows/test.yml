@@ -59,6 +59,18 @@ jobs:
           triton-guard verify-proof proof --against examples/prefix-overwrite.jsonl --json > status.json
           python -c "import json; r = json.load(open('status.json')); assert r['ok'] and not r['full_check'] and r['original'] == 'matched' and r['antt'] == r['rattle'] == 'not_run'"
           python examples/prove_remap.py --out remap
+      - name: Check the certificate CLI from the installed wheel
+        run: |
+          for model in prefix ownership speculation; do
+            recording="examples/$model-model.jsonl"
+            triton-guard prove "$recording" --model "$model" --out "trace-$model"
+            triton-guard check-proof "trace-$model" --model "$model" --against "$recording" --json
+          done
+          triton-guard prove examples/rollback.jsonl --model speculation --out stale
+          status=0
+          triton-guard check-proof stale --against examples/rollback.jsonl || status=$?
+          test "$status" = 1
+          triton-guard check-proof stale --against examples/rollback.jsonl --expect stale_source
       - run: python -B -S resumed/test_repro.py
       - run: triton-guard minimize examples/vllm-trace.jsonl --out repro
       - run: triton-guard verify repro
@@ -69,7 +81,7 @@ jobs:
           test "$status" = 1
           python -c "import json; f = json.load(open('finding.json')); assert (f['kind'], f['expected'], f['actual']) == ('slot', 12, 16)"
       - run: python -B -S repro/test_repro.py
-      - run: bash -n rattle/check.sh && bash -n rattle/theory/check.sh && bash -n rattle/replay.sh
+      - run: bash -n rattle/check.sh && bash -n rattle/theory/check.sh && bash -n rattle/replay.sh && bash -n ci/check_formal.sh
   tensors:
     runs-on: ubuntu-latest
     steps:

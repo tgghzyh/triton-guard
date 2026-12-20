@@ -5,6 +5,9 @@ traces. It uses Python 3.10 or later and Bash. It reads local files and
 writes the counts for each check to the job summary. It needs no GPU,
 network service or package installation.
 
+For proof-based regression tests see [AnTT and Rattle checks](proof-ci.md).
+The composite action runs replay checks only.
+
 ## Try it in this checkout
 
 The [test workflow](../.github/workflows/test.yml) selects passing records

@@ -54,7 +54,9 @@ input path to enable cross-step checks.
 - `trace.jsonl` contains the reduced input. A recipient with a trusted
   installation can inspect and replay this file alone.
 - `report.json` records the original and reduced diagnostics, sizes, trial
-  count and whether the budget was exhausted.
+  count and whether the budget was exhausted. Since 1.2 it includes a
+  [digest of all events](proofs.md#review-someone-elses-evidence) for
+  `verify-proof --against`, including those absent from the reduced trace.
 - `test_repro.py` runs a standard-library test using the bundled
   `guard_snapshot` modules. Keep the whole directory and license together
   for offline use. Review executable files received from others before use.

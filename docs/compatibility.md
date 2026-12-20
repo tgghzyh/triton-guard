@@ -27,6 +27,12 @@ Use 1.1 or later to verify bundles created with `minimize --continuity`.
 Run reports from 1.0 lack per-file checksums. Look at `hashes_checked` in
 the audit summary to see how many captures had a digest to compare.
 
+Version 1.2 adds [failure certificates](proofs.md) to `certify --bundle`.
+Retain the original recording and the exact verifier version. Generated
+statements are compared byte for byte and can change as templates evolve.
+Regenerate evidence from the bundle when upgrading. The original layout
+mode of `certify` remains available.
+
 ## Interpret the exit status
 
 | Command | 0 | 1 | 2 |
@@ -35,6 +41,7 @@ the audit summary to see how many captures had a digest to compare.
 | `continuity`, `audit-run` | Observations and any supplied run metadata agree | A trace, coverage, timing or token verdict disagrees | Gap, changed pool geometry, missing files or invalid input |
 | `minimize` | Wrote a reproducer | — | No reproducible failure, invalid path or input |
 | `verify` | The expected failure recurred | Finding changed or disappeared | Insufficient evidence, malformed or missing files |
+| `verify-proof` | Requested checks passed | Evidence differs or a checker failed | Invalid input, missing required option or unusable tool |
 | `demo` | Before and after match the case expectations | Unexpected result | Unknown case or invalid arguments |
 
 A valid `incomplete` result is printed to stdout, including with `--json`.

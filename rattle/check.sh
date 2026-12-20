@@ -24,7 +24,7 @@ pkg=$(mktemp -d tg_rowguard_XXXXXXXX)
 trap 'rm -rf -- "$pkg"' EXIT
 cp -R "$here"/{BUILD.bazel,src,proofs} "$pkg/"
 target="//$pkg:rowguard"
-build=(bazel build --define checked=off --color=no --curses=no "$target")
+build=(bazel build --jobs="${RATTLE_JOBS:-2}" --define checked=off --color=no --curses=no "$target")
 
 echo "Checking rowguard with Rattle $pin"
 "${build[@]}"
@@ -50,4 +50,8 @@ reject() {
 reject row_one_matches '    pitch == stride' '    pitch == active'
 reject product_fits '        product < 2147483648' '        product <= 2147483648'
 reject physical_slot '    wide_product(block, capacity) + (offset as u64)' '    wide_product(block, capacity)'
+reject prefix_overlap '    start < cached' '    start <= cached'
+reject prefix_conflict '    if previous >= write_step {' '    if previous > write_step {'
+reject same_slot '    before == physical_slot(current, capacity, offset)' '    before == physical_slot(prior, capacity, offset)'
+reject generation_matches '    producer == current' '    producer <= current'
 reject copy_matches '    if source != current {' '    if source > current {'

@@ -23,3 +23,29 @@ pub stride_iff : (rows cols pitch stride : ℕ) → 1 < rows → 0 < cols →
 stride_iff rows cols pitch stride many live =
     (λ agree. recover pitch stride (agree 1 0 many live),
      λ same row col _ _ i. row * (same i) + col)
+
+-- On natural numbers a < x + 1 expresses a ≤ x.
+any_hit : (a b k x : ℕ) → a < x + 1 → x < b → x < k → a < k
+any_hit a b k x lower upper cached = omega
+
+below_next : (a : ℕ) → a < a + 1
+below_next a = omega
+
+-- Any element of [a,b) intersect [0,k) implies a < k.
+-- Conversely when a < k, a itself belongs to both intervals.
+pub overlap_iff : (a b k : ℕ) → a < b →
+    ((x : ℕ) → a < x + 1 → x < b → x < k → a < k) ×
+    (a < k → (a < a + 1) × ((a < b) × (a < k)))
+overlap_iff a b k live =
+    (any_hit a b k, λ hit. (below_next a, (live, hit)))
+
+-- Equal page numbers preserve every legal slot for a fixed page size.
+pub stable_page : (prior current capacity : ℕ) → Equal prior current →
+    (offset : ℕ) → offset < capacity →
+    Equal (prior * capacity + offset) (current * capacity + offset)
+stable_page prior current capacity same offset _ i = (same i) * capacity + offset
+
+-- Reusing the same address cannot make an earlier generation current.
+pub stale_generation : (producer current : ℕ) → producer < current →
+    Equal producer current → 0 < 0
+stale_generation producer current earlier same = omega

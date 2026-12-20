@@ -1,0 +1,41 @@
+name: Proof checks
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  antt:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      RATTLE_REV: 3237c1496bb7566637d2bacf51c67d8c984d4e56
+    steps:
+      - name: Check out the reviewed source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          path: guard
+          persist-credentials: false
+      - name: Check out the pinned proof checker
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: anthropics/rattle
+          ref: ${{ env.RATTLE_REV }}
+          path: upstream
+          persist-credentials: false
+      - name: Build AnTT
+        working-directory: upstream/antt
+        run: |
+          test "$(git rev-parse HEAD)" = "$RATTLE_REV"
+          rustc --version
+          cargo build --release --locked -p antt
+      - name: Check theorems, layouts and four reduced traces
+        working-directory: guard
+        env:
+          ANTT_BIN: ${{ github.workspace }}/upstream/antt/target/release/antt
+        run: python3 -u ci/check_proofs.py

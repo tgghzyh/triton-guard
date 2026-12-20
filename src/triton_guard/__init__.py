@@ -7,6 +7,7 @@ from .layout import LayoutCheck, check_layout, check_tensor
 from .lifetime import LifetimeCheck, LifetimeTrace, check_lifetime
 from .paged import PagedKVCheck, check_paged_kv
 from .perf import MetricComparison, PerformanceCheck, compare_performance
+from .proof import ProofCheck, export_proof, verify_proof
 from .repro import minimize
 from .rollback import RollbackCheck, check_rollback, sglang_verify_events
 from .run import RunCheck, audit_run
@@ -16,7 +17,7 @@ from .verify import BundleCheck, verify_bundle
 from .vllm import capture_vllm, capture_vllm_batch, capture_vllm_llm
 from .writes import WriteCheck, check_writes
 
-__version__ = "1.1.0"
+__version__ = "1.2.0"
 
 __all__ = [
     "BundleCheck",
@@ -30,6 +31,7 @@ __all__ = [
     "MetricComparison",
     "PagedKVCheck",
     "PerformanceCheck",
+    "ProofCheck",
     "RollbackCheck",
     "RunCheck",
     "SpeculativeCheck",
@@ -49,10 +51,12 @@ __all__ = [
     "check_tensor",
     "check_writes",
     "compare_performance",
+    "export_proof",
     "inspect_trace",
     "minimize",
     "read_events",
     "replay",
     "sglang_verify_events",
     "verify_bundle",
+    "verify_proof",
 ]

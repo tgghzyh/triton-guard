@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The first row alone cannot distinguish two pitches.
+# Run the positive theorems and require a precise rejection for each mutant.
 set -euo pipefail
 if [[ $# -gt 1 ]]; then
     echo "usage: bash rattle/theory/check.sh [path/to/antt]" >&2
@@ -12,20 +12,41 @@ here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 cp -R "$here"/{antt-project.json,src} "$tmp/"
-cat >>"$tmp/src/Lib.antt" <<'ANTT'
+reject() {
+    local name=$1 status=0 message
+    cat "$here/src/Lib.antt" - >"$tmp/src/Lib.antt"
+    "$antt" check --no-cache "$tmp/src/Lib.antt" >"$tmp/log" 2>&1 || status=$?
+    cat "$tmp/log"
+    message=$(tr -s '[:space:]' ' ' <"$tmp/log")
+    if [[ $status != 1 || $message != *"$name"* ||
+          $message != *'the goal does not follow'* ]]; then
+        echo "FAIL: expected a rejected proof for $name" >&2
+        exit 1
+    fi
+    echo "Negative check passed for $name"
+}
+
+reject bad_row_zero <<'ANTT'
 
 bad_row_zero : (pitch stride : ℕ) →
     Equal (0 * pitch + 0) (0 * stride + 0) → Equal pitch stride
 bad_row_zero pitch stride witness = omega
 ANTT
 
-status=0
-"$antt" check --no-cache "$tmp/src/Lib.antt" >"$tmp/log" 2>&1 || status=$?
-cat "$tmp/log"
-message=$(tr -s '[:space:]' ' ' <"$tmp/log")
-if [[ $status != 1 || $message != *'bad_row_zero'* ||
-      $message != *'the goal does not follow'* ]]; then
-    echo "FAIL: expected a rejected proof for the row-zero claim" >&2
-    exit 1
-fi
-echo "Negative check passed: matching row 0 alone cannot establish stride equality"
+reject bad_touching <<'ANTT'
+
+bad_touching : (a b k : ℕ) → a < b → a < k + 1 → a < k
+bad_touching a b k live touching = omega
+ANTT
+
+reject bad_remap <<'ANTT'
+
+bad_remap : Equal (2 * 4 + 0) (5 * 4 + 0)
+bad_remap = omega
+ANTT
+
+reject bad_reuse <<'ANTT'
+
+bad_reuse : (producer current : ℕ) → producer < current → Equal producer current
+bad_reuse producer current earlier = omega
+ANTT

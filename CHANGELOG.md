@@ -1,5 +1,11 @@
 # Changes
 
+## 1.2.0 (unreleased)
+
+- Check prefix conflicts, page continuity and generation decisions with [Rattle contracts](rattle/README.md).
+- Export [proof evidence](docs/proofs.md) for overwritten prefixes, changed pages, delayed writes and stale speculative copies. Rebuild it from recordings with `verify-proof`.
+- Add positive and negative proof tests, a strict `--require-formal` mode and a controlled remap experiment on a copy of an A10 recording.
+
 ## 1.1.0
 
 - Check append-only batch histories with [continuity](docs/continuity.md). Reduce cross-step failures with `minimize --continuity` and verify the resulting offline reports.

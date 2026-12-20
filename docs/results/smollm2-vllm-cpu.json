@@ -1,0 +1,306 @@
+{
+  "architecture": "LlamaForCausalLM",
+  "layers": 30,
+  "dtype": "float32",
+  "device": "cpu",
+  "planner": "vllm",
+  "block_size": 16,
+  "versions": {
+    "python": "3.12.10",
+    "torch": "2.9.1+cpu",
+    "transformers": "5.22.2",
+    "triton": "3.9.0",
+    "vllm_source": "96ffb1458167c439633d63d7b8b1f4cb39029997"
+  },
+  "results": [
+    {
+      "batch": 2,
+      "tokens_per_request": 15,
+      "clean": {
+        "kind": "ok",
+        "expected": null,
+        "actual": null,
+        "kv_mismatches": 0,
+        "max_abs_logit_delta": 0.0,
+        "changed_greedy_tokens": 0
+      },
+      "middle": {
+        "kind": "slot",
+        "expected": 39,
+        "actual": 55,
+        "kv_mismatches": 60,
+        "max_abs_logit_delta": 1.0513029098510742,
+        "changed_greedy_tokens": 0
+      },
+      "single": {
+        "kind": "slot",
+        "expected": 46,
+        "actual": 62,
+        "kv_mismatches": 60,
+        "max_abs_logit_delta": 10.314874649047852,
+        "changed_greedy_tokens": 1
+      },
+      "swapped": {
+        "kind": "slot",
+        "expected": 32,
+        "actual": 16,
+        "kv_mismatches": 1788,
+        "max_abs_logit_delta": 31.455032348632812,
+        "changed_greedy_tokens": 2
+      }
+    },
+    {
+      "batch": 2,
+      "tokens_per_request": 16,
+      "clean": {
+        "kind": "ok",
+        "expected": null,
+        "actual": null,
+        "kv_mismatches": 0,
+        "max_abs_logit_delta": 0.0,
+        "changed_greedy_tokens": 0
+      },
+      "middle": {
+        "kind": "slot",
+        "expected": 40,
+        "actual": 56,
+        "kv_mismatches": 60,
+        "max_abs_logit_delta": 1.0054206848144531,
+        "changed_greedy_tokens": 0
+      },
+      "single": {
+        "kind": "slot",
+        "expected": 47,
+        "actual": 63,
+        "kv_mismatches": 60,
+        "max_abs_logit_delta": 9.608695983886719,
+        "changed_greedy_tokens": 1
+      },
+      "swapped": {
+        "kind": "slot",
+        "expected": 32,
+        "actual": 16,
+        "kv_mismatches": 1912,
+        "max_abs_logit_delta": 31.386581420898438,
+        "changed_greedy_tokens": 2
+      }
+    },
+    {
+      "batch": 2,
+      "tokens_per_request": 17,
+      "clean": {
+        "kind": "ok",
+        "expected": null,
+        "actual": null,
+        "kv_mismatches": 0,
+        "max_abs_logit_delta": 0.0,
+        "changed_greedy_tokens": 0
+      },
+      "middle": {
+        "kind": "slot",
+        "expected": 40,
+        "actual": 88,
+        "kv_mismatches": 60,
+        "max_abs_logit_delta": 1.0142078399658203,
+        "changed_greedy_tokens": 0
+      },
+      "single": {
+        "kind": "slot",
+        "expected": 64,
+        "actual": 80,
+        "kv_mismatches": 60,
+        "max_abs_logit_delta": 9.586381912231445,
+        "changed_greedy_tokens": 1
+      },
+      "swapped": {
+        "kind": "slot",
+        "expected": 32,
+        "actual": 16,
+        "kv_mismatches": 2028,
+        "max_abs_logit_delta": 31.492408752441406,
+        "changed_greedy_tokens": 2
+      }
+    },
+    {
+      "batch": 2,
+      "tokens_per_request": 33,
+      "clean": {
+        "kind": "ok",
+        "expected": null,
+        "actual": null,
+        "kv_mismatches": 0,
+        "max_abs_logit_delta": 0.0,
+        "changed_greedy_tokens": 0
+      },
+      "middle": {
+        "kind": "slot",
+        "expected": 64,
+        "actual": 112,
+        "kv_mismatches": 60,
+        "max_abs_logit_delta": 0.3067007064819336,
+        "changed_greedy_tokens": 0
+      },
+      "single": {
+        "kind": "slot",
+        "expected": 96,
+        "actual": 112,
+        "kv_mismatches": 60,
+        "max_abs_logit_delta": 8.979917526245117,
+        "changed_greedy_tokens": 1
+      },
+      "swapped": {
+        "kind": "slot",
+        "expected": 32,
+        "actual": 16,
+        "kv_mismatches": 3944,
+        "max_abs_logit_delta": 26.71613883972168,
+        "changed_greedy_tokens": 2
+      }
+    },
+    {
+      "batch": 4,
+      "tokens_per_request": 15,
+      "clean": {
+        "kind": "ok",
+        "expected": null,
+        "actual": null,
+        "kv_mismatches": 0,
+        "max_abs_logit_delta": 0.0,
+        "changed_greedy_tokens": 0
+      },
+      "middle": {
+        "kind": "slot",
+        "expected": 71,
+        "actual": 87,
+        "kv_mismatches": 60,
+        "max_abs_logit_delta": 1.051316261291504,
+        "changed_greedy_tokens": 0
+      },
+      "single": {
+        "kind": "slot",
+        "expected": 78,
+        "actual": 94,
+        "kv_mismatches": 60,
+        "max_abs_logit_delta": 10.314874649047852,
+        "changed_greedy_tokens": 1
+      },
+      "swapped": {
+        "kind": "slot",
+        "expected": 64,
+        "actual": 16,
+        "kv_mismatches": 3588,
+        "max_abs_logit_delta": 31.163101196289062,
+        "changed_greedy_tokens": 4
+      }
+    },
+    {
+      "batch": 4,
+      "tokens_per_request": 16,
+      "clean": {
+        "kind": "ok",
+        "expected": null,
+        "actual": null,
+        "kv_mismatches": 0,
+        "max_abs_logit_delta": 0.0,
+        "changed_greedy_tokens": 0
+      },
+      "middle": {
+        "kind": "slot",
+        "expected": 72,
+        "actual": 88,
+        "kv_mismatches": 60,
+        "max_abs_logit_delta": 1.0054054260253906,
+        "changed_greedy_tokens": 0
+      },
+      "single": {
+        "kind": "slot",
+        "expected": 79,
+        "actual": 95,
+        "kv_mismatches": 60,
+        "max_abs_logit_delta": 9.60869026184082,
+        "changed_greedy_tokens": 1
+      },
+      "swapped": {
+        "kind": "slot",
+        "expected": 64,
+        "actual": 16,
+        "kv_mismatches": 3828,
+        "max_abs_logit_delta": 29.966678619384766,
+        "changed_greedy_tokens": 4
+      }
+    },
+    {
+      "batch": 4,
+      "tokens_per_request": 17,
+      "clean": {
+        "kind": "ok",
+        "expected": null,
+        "actual": null,
+        "kv_mismatches": 0,
+        "max_abs_logit_delta": 0.0,
+        "changed_greedy_tokens": 0
+      },
+      "middle": {
+        "kind": "slot",
+        "expected": 72,
+        "actual": 152,
+        "kv_mismatches": 60,
+        "max_abs_logit_delta": 1.0141944885253906,
+        "changed_greedy_tokens": 0
+      },
+      "single": {
+        "kind": "slot",
+        "expected": 128,
+        "actual": 144,
+        "kv_mismatches": 60,
+        "max_abs_logit_delta": 9.586380004882812,
+        "changed_greedy_tokens": 1
+      },
+      "swapped": {
+        "kind": "slot",
+        "expected": 64,
+        "actual": 16,
+        "kv_mismatches": 4068,
+        "max_abs_logit_delta": 30.121597290039062,
+        "changed_greedy_tokens": 4
+      }
+    },
+    {
+      "batch": 4,
+      "tokens_per_request": 33,
+      "clean": {
+        "kind": "ok",
+        "expected": null,
+        "actual": null,
+        "kv_mismatches": 0,
+        "max_abs_logit_delta": 0.0,
+        "changed_greedy_tokens": 0
+      },
+      "middle": {
+        "kind": "slot",
+        "expected": 128,
+        "actual": 208,
+        "kv_mismatches": 60,
+        "max_abs_logit_delta": 0.30669403076171875,
+        "changed_greedy_tokens": 0
+      },
+      "single": {
+        "kind": "slot",
+        "expected": 192,
+        "actual": 208,
+        "kv_mismatches": 60,
+        "max_abs_logit_delta": 8.979930877685547,
+        "changed_greedy_tokens": 1
+      },
+      "swapped": {
+        "kind": "slot",
+        "expected": 64,
+        "actual": 16,
+        "kv_mismatches": 7846,
+        "max_abs_logit_delta": 25.933792114257812,
+        "changed_greedy_tokens": 4
+      }
+    }
+  ],
+  "passed": true
+}

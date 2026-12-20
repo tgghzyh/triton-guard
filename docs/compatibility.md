@@ -1,0 +1,49 @@
+# Compatibility in 1.x
+
+Use Python 3.10 or newer. The wheel has no required runtime dependencies.
+The command-line entry points are `triton-guard` and `python -m triton_guard`.
+The examples that launch kernels or load model weights have separate
+requirements. See [experiments](evidence.md) and [model replay](model-replay.md).
+
+## Interfaces to build on
+
+| Interface | Compatibility policy |
+| --- | --- |
+| CPU checks and result types exported by [triton_guard](../src/triton_guard/__init__.py) | Keep documented call signatures, diagnostic meanings and the meaning of `ok` across 1.x. |
+| [Batch records](vllm.md), [page events](lifetime.md), [speculative events](rollback.md) | Accept the original 0.5, 0.6 and 0.7 formats respectively. Fields are strict. Keep a single format per file. |
+| [Inspection](inspect.md) and the explicit checker commands | Use `--json` for automation. Read named fields. Additional report fields may appear. Human-readable wording can change. |
+| [Reduced bundles](reproduce.md) | Read reports from 0.8 onward with `verify`. Keep original input when migrating a case. |
+| [GitHub Action](ci.md) | Pin the reviewed commit. A job can supply just one input or a combination. |
+
+The package version identifies the software. The `version: 1` in each batch
+identifies its record format. Bundle `report.json` records the package
+version that produced it. Keep aliases local to a recording. A change in
+request order does not imply a change of ownership.
+
+## Interpret the exit status
+
+| Command | 0 | 1 | 2 |
+| --- | --- | --- | --- |
+| `inspect`, `replay`, `lifetime`, `rollback` | Checked observations agree | First disagreement found | Missing evidence, invalid input or read error |
+| `minimize` | Wrote a reproducer | — | No reproducible failure, invalid path or input |
+| `verify` | The expected failure recurred | Finding changed or disappeared | Insufficient evidence, malformed or missing files |
+| `demo` | Before and after match the case expectations | Unexpected result | Unknown case or invalid arguments |
+
+A valid `incomplete` result is printed to stdout, including with `--json`.
+Malformed inputs produce an error on stderr. To gate a proposed **fix**,
+inspect a fresh capture and require exit code 0. Verifying the old example
+only shows the original failure remains reproducible.
+
+## Version-sensitive integrations
+
+The [vLLM helper](vllm.md) reads worker internals. The [SGLang adapter](rollback.md)
+translates specific Mamba operator arguments. Changes to an upstream engine
+can require a new adapter. Test against the revisions in those guides before
+using a different checkout. Neither adapter installs hooks globally.
+Private modules, example scripts, optional toolchains and timing results
+are outside the 1.x compatibility policy.
+
+Keep capture out of latency benchmarks. The diagnostic reads device metadata
+on the host and can synchronize the device. A clean report describes the
+recorded fields only. Run an independent buffer or output comparison whenever
+the physical writes or model behavior matter.

@@ -79,3 +79,43 @@ The tool reads the input into memory. It can leave extra records and
 does not guarantee the smallest possible trace. It reproduces a metadata
 disagreement. Reproducing runtime behavior still requires the original
 integration and an independent observation of the actual operation.
+
+## Recheck a bug report without running the attached code
+
+Ask the reporter for just `report.json` and `trace.jsonl` from the same
+`minimize` directory. Save both files in a directory called `incoming`.
+From your own trusted environment, outside that directory, run
+
+```sh
+triton-guard verify incoming
+triton-guard verify incoming --json
+```
+
+For the two-batch example above, expect
+
+```text
+REPRODUCED  replay  slot  step 1  request r1
+```
+
+The command reads the two data files, checks their structure and uses your
+installed checker. It ignores the attached Python files and leaves the
+directory unchanged. It refuses symbolic links for the two input files.
+The comparison uses the reduced coordinates because removing unrelated
+requests can change local row numbers.
+
+| Exit | Result | Interpretation |
+| ---: | --- | --- |
+| 0 | `reproduced` | The installed checker found the same failure, including all reported coordinates and values. |
+| 1 | `changed` | The first finding changed or the trace now passes. Inspect the expected and observed values. |
+| 2 | `incomplete` | Evidence is missing. Request a fresh capture with the necessary events and producer tags. |
+| 2 | Input error on stderr | A data file is missing, malformed or inconsistent with the report. |
+
+With `--json`, a valid result includes `ok`, `kind`, `command`, `expected`
+and `observed`. The top-level `ok` means the failure was reproduced. In
+Python, use `from triton_guard.verify import verify_bundle` and
+`verify_bundle("incoming").require_ok()`.
+
+Verification checks whether the recorded discrepancy is reproducible.
+It cannot establish where the trace came from or how the device behaved.
+To evaluate a fix, run [inspect](inspect.md) on a fresh capture and require
+exit 0.

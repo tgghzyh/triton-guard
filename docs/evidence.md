@@ -1,5 +1,9 @@
 # Experiment record
 
+For the two pretrained models, see the [controlled KV replay](model-replay.md).
+It compares a clean continuation with three injected faults in eight batch
+shapes per model on Windows. The Linux runs below cover separate tests.
+
 The CPU runs below used two x86-64 Linux hosts with Python 3.13.13,
 PyTorch 2.14.0+cu130 and Triton 3.8.0. Both used the interpreter for the
 Triton examples. The CUDA version in the PyTorch package identifies the

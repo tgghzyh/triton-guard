@@ -6,7 +6,78 @@ Use this adapter inside a worker test with an initialized vLLM v1
 calls. It records the physical slots prepared for a batch before the
 attention kernels run. It does not change class methods or other workers.
 
-## Record a run
+## Capture an offline generation
+
+Use a fresh Python process with Triton Guard and a compatible vLLM
+installation. Set `MODEL_DIR` to a local full-attention model directory.
+Disable engine multiprocessing **before** importing vLLM so the calling
+process can see the runner. Choose a new trace path for every recording.
+
+```python
+import os
+
+os.environ["VLLM_ENABLE_V1_MULTIPROCESSING"] = "0"
+from vllm import LLM, SamplingParams
+
+from triton_guard import capture_vllm_llm
+
+llm = LLM(
+    model=os.environ["MODEL_DIR"],
+    enforce_eager=True,
+    enable_prefix_caching=False,
+    tensor_parallel_size=1,
+)
+params = SamplingParams(temperature=0.0, max_tokens=8)
+with capture_vllm_llm(llm, "trace.jsonl"):
+    outputs = llm.generate(["One small step", "An ocean"], params)
+```
+
+Run `triton-guard replay trace.jsonl` on any machine with Triton Guard.
+For an observed slot mismatch, see [how to export a standalone test](reproduce.md).
+
+The helper attaches to the [in-process executor](https://github.com/vllm-project/vllm/blob/96ffb1458167c439633d63d7b8b1f4cb39029997/vllm/v1/engine/llm_engine.py#L154-L156)
+of this `LLM` instance. It requires eager execution, tensor, pipeline
+and data parallel sizes of one, and the [supported inputs](#supported-inputs)
+below. An out-of-process server needs instrumentation in its worker.
+The helper does not change process settings.
+
+If a slot plan fails validation, the helper records the batch and reports
+the first mismatch as a `ValueError` on normal context exit. Structural
+errors such as a swapped state index stop capture immediately, before the
+invalid batch is written. An empty recording raises `RuntimeError` on
+normal exit. If generation itself raises, its exception propagates.
+Treat any partial trace as a record of only the completed observations.
+
+The tests use an offline engine fixture and CPU tensors. The pinned
+method experiment below uses CPU substitutes for two GPU operations.
+These checks do not establish compatibility with a live engine.
+
+## Measure a local engine
+
+On an available GPU, use a compatible vLLM installation and a small local
+full-attention model such as Qwen3-0.6B. The [driver](../examples/vllm_generate.py)
+requires one visible device, uses FP16 weights, sets a 128-token context
+limit and requests a 64 MiB KV pool. It disables prefix caching and engine
+multiprocessing. Use a new output directory.
+
+```sh
+CUDA_VISIBLE_DEVICES=0 python examples/vllm_generate.py "$MODEL_DIR" --out engine-run
+triton-guard inspect engine-run/capture-0.jsonl
+```
+
+One untimed warm-up establishes a greedy reference for four prompts.
+Each pair alternates whether observation is enabled first or second.
+The driver compares all returned token IDs, checks that all four requests
+appear in each recording, and writes per-call wall times, trace sizes and
+the median paired overhead to `results.json`. Timings include the Python
+call and synchronization. The observed path includes capture and disk I/O.
+Use more pairs with `--pairs` to characterize local variation.
+
+Peak allocation is PyTorch's process statistic. It excludes memory held
+outside its allocator. The timing field is a diagnostic cost for this
+workload. It does not measure production throughput.
+
+## Capture in a worker test
 
 Wrap the worker loop that already drives your runner. Use a new file
 per worker. The context must be active in the runner process.
@@ -95,6 +166,15 @@ graph padding and inactive table columns are discarded.
 The gathered table already follows request order. The adapter reads the
 [device query boundaries and sequence lengths](https://github.com/vllm-project/vllm/blob/96ffb1458167c439633d63d7b8b1f4cb39029997/vllm/v1/worker/gpu/input_batch.py#L383-L417)
 to derive the cached prefix as `seq_len - query_len`. CPU scheduling
-counts can be upper bounds. A batch in which both the table and the slot
-mapping refer to the same incorrect page can pass. The [paged check](paged.md)
-does not independently establish page ownership or verify the final writes.
+counts can be upper bounds.
+
+Active rows need distinct state indices. The offline helper also compares
+device indices with the runner's [live request registry](https://github.com/vllm-project/vllm/blob/96ffb1458167c439633d63d7b8b1f4cb39029997/vllm/v1/worker/gpu/model_runner.py#L1501-L1509).
+This catches a swapped state index even when the gathered pages and slots
+agree. The lower-level adapters perform this check when the registry is
+available. The comparison happens during capture. The trace omits the
+registry and raw state indices.
+
+An incorrect registry or a page table and slot mapping that consistently
+refer to the wrong page can still pass. The [paged check](paged.md) does
+not independently establish scheduler ownership or verify the final writes.

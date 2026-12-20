@@ -13,6 +13,7 @@ from typing import Any
 from . import __version__
 from .certificates import export_certificates
 from .layout import check_layout
+from .lifetime import check_lifetime
 from .paged import check_paged_kv
 from .perf import compare_performance
 from .speculative import check_speculative
@@ -198,6 +199,10 @@ def main(argv: list[str] | None = None) -> int:
     )
     perf.add_argument("--json", action="store_true")
     traces: dict[str, tuple[Callable[..., Any], str]] = {
+        "lifetime": (
+            check_lifetime,
+            "Check KV page ownership and delayed writes across steps",
+        ),
         "replay": (
             replay,
             "Check a pseudonymous batch trace captured with TraceWriter",
@@ -216,6 +221,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.command in traces:
             report = traces[args.command][0](read_events(args.path))
             print(json.dumps(report.as_dict()) if args.json else report)
+            if report.kind == "incomplete":
+                return 2
             return int(not report.ok)
         if args.command in checks:
             return _batch(args.path, checks[args.command][0])

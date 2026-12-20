@@ -1,5 +1,10 @@
 # Changes
 
+## 0.6.0
+
+- Track [KV page generations](docs/lifetime.md) through allocation,
+  sharing, detachment and reuse. Flag writes from retired generations.
+
 ## 0.5.0
 
 - Capture live block tables and slot plans from a single [vLLM v1 runner](docs/vllm.md).

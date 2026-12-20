@@ -1,0 +1,6 @@
+{"step":0,"op":"alloc","request":"r0","block":5,"generation":1}
+{"step":0,"op":"alloc","request":"r1","block":2,"generation":1}
+{"step":1,"op":"release","request":"r0","block":5,"generation":1}
+{"step":2,"op":"alloc","request":"r1","block":5,"generation":2}
+{"step":2,"op":"write","request":"r1","block":5,"generation":2}
+{"step":3,"op":"write","request":"r0","block":5,"generation":1}

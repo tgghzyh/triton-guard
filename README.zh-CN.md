@@ -24,6 +24,7 @@
 | 当步输出对了，下一步结果却异常 | 用 `check_writes` 逐槽比较中间状态和预留区。 |
 | 调度器共享了前缀或刚分配了新页 | 用 [`check_paged_kv`](docs/paged.md) 核对 KV 写入槽位，发现过期映射、重复写和前缀覆盖。 |
 | 在 vLLM 工作进程里调试 | 用 [`capture_vllm`](docs/vllm.md) 记录单个运行器准备的页表和槽位，替换请求标识，再用 CPU 回放。 |
+| 同一物理页反复释放与分配 | 用 [`check_lifetime`](docs/lifetime.md) 检查跨步事件，识别旧请求的迟到写入。缺少关键记录时返回证据不足。 |
 | 投机解码接受的候选数量不同 | 用 [`check_speculative`](docs/speculative.md) 核对树上路径和最终状态的拷贝来源。 |
 | 提交性能优化前，担心吞吐提升掩盖延迟退化 | 用 [`compare_performance`](docs/performance.md) 对比同硬件、同负载的多次测量，把超出阈值的指标列入 CI 报告。 |
 | 评审索引公式，需要把正确性假设说清楚 | 用 [Rattle 编写的函数](rattle/src/lib.rt)验证行内偏移、先扩位再乘法和位宽判断。使用 AnTT 检查具体布局的证明。 |

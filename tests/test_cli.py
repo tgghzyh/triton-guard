@@ -110,6 +110,20 @@ class TestCLI(unittest.TestCase):
             self.assertEqual(status, 2)
             self.assertIn("duplicate field", err)
 
+    def test_replay_and_lifetime(self):
+        examples = Path(__file__).resolve().parents[1] / "examples"
+        for command, path, kind in [
+            ("replay", "vllm-trace.jsonl", "slot"),
+            ("lifetime", "lifetime.jsonl", "stale_write"),
+        ]:
+            status, out, err = self.run_cli(command, str(examples / path), "--json")
+            self.assertEqual((status, err), (1, ""))
+            self.assertEqual(json.loads(out)["kind"], kind)
+        status, out, _ = self.run_cli(
+            "lifetime", "-", "--json", stdin='{"step":1,"op":"gap"}'
+        )
+        self.assertEqual((status, json.loads(out)["kind"]), (2, "incomplete"))
+
     def test_check(self):
         base = [
             "check",

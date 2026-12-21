@@ -1,11 +1,11 @@
-name: Publish Triton Guard 1.1.0 to PyPI
+name: Publish Triton Guard 2.0.0 to PyPI
 
 on: workflow_dispatch
 
 permissions: {}
 
 concurrency:
-  group: pypi-triton-guard-1.1.0
+  group: pypi-triton-guard-2.0.0
   cancel-in-progress: false
 
 jobs:
@@ -15,7 +15,7 @@ jobs:
     timeout-minutes: 10
     environment:
       name: pypi
-      url: https://pypi.org/project/triton-guard/1.1.0/
+      url: https://pypi.org/project/triton-guard/2.0.0/
     permissions:
       contents: read
       id-token: write
@@ -27,22 +27,22 @@ jobs:
         run: |
           set -euo pipefail
           repo=tgghzyh/triton-guard
-          sha=$(gh api "repos/$repo/commits/refs/tags/v1.1.0" --jq '.sha')
-          test "$sha" = ae3984474ff6ff8853f6db4e730e16dedbe7fdb3
-          stable=$(gh release view v1.1.0 --repo "$repo" --json isDraft,isPrerelease \
+          sha=$(gh api "repos/$repo/commits/refs/tags/v2.0.0" --jq '.sha')
+          test "$sha" = 690ab0e350fbcf9affb19256a062e2b127380dd9
+          stable=$(gh release view v2.0.0 --repo "$repo" --json isDraft,isPrerelease \
             --jq '(.isDraft == false and .isPrerelease == false)')
           test "$stable" = true
           mkdir dist
-          gh release download v1.1.0 --repo "$repo" --dir dist \
-            --pattern triton_guard-1.1.0-py3-none-any.whl \
-            --pattern triton_guard-1.1.0.tar.gz
+          gh release download v2.0.0 --repo "$repo" --dir dist \
+            --pattern triton_guard-2.0.0-py3-none-any.whl \
+            --pattern triton_guard-2.0.0.tar.gz
           cd dist
           shopt -s dotglob nullglob
           files=(*)
           test "${#files[@]}" -eq 2
           sha256sum --check --strict <<'SUMS'
-          fbb5e633bc9c567dffd677c2e1c7831f0c5c7cc1278452d9a0975feb73c1c16a  triton_guard-1.1.0-py3-none-any.whl
-          c3a4c15d2f33cd71f32739aad1cf89045e584b122bfbecd79f1e966f11f2df14  triton_guard-1.1.0.tar.gz
+          36fc53af6130e7da3e4c7a5949208ed38d7ab5128065d6193ef10a895d154fb1  triton_guard-2.0.0-py3-none-any.whl
+          24db711774412666ec7b23af1e4a7fb250e0d8c0ad235f751068b1abc65f4454  triton_guard-2.0.0.tar.gz
           SUMS
 
       - name: Publish the verified files with Trusted Publishing

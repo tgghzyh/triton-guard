@@ -1,6 +1,6 @@
 # Changes
 
-## 3.0.0 (unreleased)
+## 3.0.0
 
 These are development milestones included in 3.0. They share one
 version and one set of compatible proof tools.

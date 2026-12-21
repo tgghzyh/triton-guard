@@ -88,6 +88,73 @@ The captures establish host-observed order. They do not establish that a
 particular transport overlapped the operations, or that the hardware
 implemented SUM correctly for every input.
 
+## New CUDA recordings
+
+Two independent servers each provided two A10s and four RTX 3080s.
+The runs used PyTorch 2.14.0+cu130 and Triton 3.8.0. There were **122
+device recordings or process groups, with 11 distinct event streams**.
+Inputs and outcomes agreed between servers. Each check below was rebuilt
+on the CPU from the original observations and checked with both tools.
+
+| Workload | Runs per server | Outcomes on each server |
+| --- | ---: | --- |
+| vLLM generation on A10 | 2 | 2 clean, 64 generated token IDs matched the uninstrumented runs |
+| SGLang state-update adapter on RTX 3080 | 8 | 4 clean and 4 `stale_source` |
+| Cache kernels and copied words on all six devices | 48 | 24 clean, 12 `prefix_overwrite`, 6 `copy_mismatch`, 6 `stale_source` |
+| Local NCCL SUM groups of 2, 4 and 6 devices | 3 | 3 clean with exact CPU result checks |
+
+That totals 66 clean histories and 56 deliberate faults. The 11 streams
+comprise two new vLLM schedules, six controlled kernel histories and three
+collective schedules. The SGLang adapter produced the same event streams
+as the two corresponding kernel tests. The [six archived fixtures](cuda-history)
+and the [Gloo logs](gloo) overlap these tests. Do not add these counts to
+the history replay table as independent workloads.
+
+### Check the worker against the scheduler
+
+The [vLLM example](../../examples/capture_vllm_history.py) ran in eager mode
+on a local Qwen3-0.6B model with vLLM `0.35.0rc1.dev861+gcf8d44537`.
+The paired greedy generations agreed on all 32 output tokens for each
+workload per server. The [short](vllm-3/short) and [page-boundary](vllm-3/boundary)
+recordings contain 8 and 10 batches respectively. They covered 28 and 30
+nonempty resumes. The recorder compared each observed append with a CPU
+plan captured before slot preparation. The trace describes planned stores.
+The controlled [CUDA kernel checks](verification-2.md) separately read
+back actual values.
+
+```sh
+d=docs/results/vllm-3/boundary
+triton-guard verify-trace "$d/trace.jsonl" --model prefix \
+  --coverage "$d/scheduler.jsonl" --require-coverage --json
+triton-guard counterexample "$d/trace.jsonl" --model prefix \
+  --coverage "$d/scheduler.jsonl" --require-coverage --kind page_changed \
+  --out changed --require-formal
+```
+
+The original is clean. In the generated example, changing physical page
+6 to 7 at line 2 breaks request `r2` at step 1. Open `changed/index.html`.
+In the short workload no request crosses a page boundary. With that plan
+fixed, the single-field search has no eligible edit and exits 1. This
+does not prove that all possible changes are safe.
+
+### Check state selection and collectives
+
+The [SGLang example](../../examples/capture_sglang_history.py) exercised
+the pinned [state-update kernel](https://github.com/sgl-project/sglang/blob/c0bdbb306b2c60557e2516b0d419eb293544a494/python/sglang/kernels/ops/mamba/triton_ops/mamba_ssm.py)
+and PyTorch copies. The fresh and stale sources both targeted slot 10.
+Their continuations were 52 and 20, matching the CPU observations.
+The full SGLang server and optional fused scatter were outside these runs.
+
+The [NCCL example](../../examples/capture_collectives.py) ran separately
+on each server, using two A10s, four RTX 3080s and a mixed six-device
+group. The rank logs were identical to the Gloo logs above. After the
+processes exited, six edits per group exposed a mismatched schedule,
+early reuse, pending completion, stale epoch, unmatched completion and
+unequal enqueue counts. All 36 offline fault checks returned their expected
+diagnosis. The live tests used matching collectives throughout. These
+experiments cover single-host groups. They make no cross-host transport,
+throughput or latency claim.
+
 ## Framework boundaries
 
 The [vLLM recorder](../framework-capture.md) targets a single in-process
@@ -97,7 +164,8 @@ callbacks that the caller routes through it. The pinned Triton 3.8.0
 the current state and 20 for an intentionally stale source. Both
 histories passed the expected-finding policy with the independent plan,
 AnTT and Rattle. Their event digests also matched the clean input and
-the automatically generated stale-source counterexample, respectively. This tests selected kernel paths.
+the automatically generated stale-source counterexample, respectively.
+This tests selected kernel paths.
 A request or collective omitted from all independent observations can
 remain invisible. The experiments do not certify arbitrary framework
 versions, complete distributed inference or model quality.

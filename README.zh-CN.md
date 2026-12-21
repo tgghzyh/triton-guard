@@ -6,9 +6,11 @@
 
 [English](README.md) · [快速上手](#快速上手) · [框架接入](docs/framework-capture.md) · [Rattle 契约](rattle/README.md) · [项目架构](docs/architecture.md) · [验证记录](docs/results/verification-3.md) · [版本记录](CHANGELOG.md)
 
+[复查 vLLM 真实跨页记录](docs/results/verification-3.md#check-the-worker-against-the-scheduler) · [检查 2、4 或 6 个 rank](docs/collective-capture.md) · [生成旧状态复制反例](docs/counterexamples.md)
+
 ## 快速上手
 
-使用 Python 3.10 或更高版本的虚拟环境。[Linux x86-64、支持 AVX2 的机器](docs/tools.md)可以使用两个预编译工具，无需 GPU。正式发布前请用[离线安装包](docs/tools.md#offline-setup)。3.0 正式上线后可运行以下命令。
+使用 Python 3.10 或更高版本的虚拟环境。[Linux x86-64、支持 AVX2 的机器](docs/tools.md)可以使用两个预编译工具，无需 GPU。隔离环境可用[离线安装包](docs/tools.md#offline-setup)。能连接 PyPI 和 GitHub 时可运行以下命令。
 
 ```sh
 python -m pip install triton-guard==3.0.0 && triton-guard tools install

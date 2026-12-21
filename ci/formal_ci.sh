@@ -51,12 +51,25 @@ else
     python3 -u ci/check_proofs.py
     python3 -u ci/check_models.py --require-formal --all-captures
 fi
-for n in 2 4 6; do
-    python3 -m triton_guard collectives "docs/results/gloo/real$n" --world-size "$n" --require-formal --json
+for case in short boundary; do
+    d="docs/results/vllm-3/$case"
+    python3 -m triton_guard verify-trace "$d/trace.jsonl" --model prefix \
+        --coverage "$d/scheduler.jsonl" --require-coverage --json \
+        --antt "$ANTT_BIN" --rattle "$RATTLE_BIN"
 done
+for n in 2 4 6; do
+    python3 -m triton_guard collectives "docs/results/gloo/real$n" --world-size "$n" \
+        --require-formal --json --antt "$ANTT_BIN" --rattle "$RATTLE_BIN"
+done
+d=docs/results/vllm-3/boundary
 for action in out check; do
+    python3 -m triton_guard counterexample "$d/trace.jsonl" --model prefix \
+        --coverage "$d/scheduler.jsonl" --require-coverage --kind page_changed \
+        "--$action" "$work/changed" --require-formal --json \
+        --antt "$ANTT_BIN" --rattle "$RATTLE_BIN"
     python3 -m triton_guard counterexample examples/speculation-model.jsonl \
         --model speculation --coverage examples/plans/sglang.jsonl --kind stale_source \
-        "--$action" "$work/counterexample" --require-formal --json
+        "--$action" "$work/counterexample" --require-formal --json \
+        --antt "$ANTT_BIN" --rattle "$RATTLE_BIN"
 done
 python3 -m unittest discover -s tests -v

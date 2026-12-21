@@ -9,12 +9,15 @@ collective. Keep the original recording and check a fix on a CPU.
 
 [中文](README.zh-CN.md) · [Quick start](#quick-start) · [Frameworks](docs/framework-capture.md) · [Rattle contracts](rattle/README.md) · [Architecture](docs/architecture.md) · [Verification record](docs/results/verification-3.md) · [Changes](CHANGELOG.md)
 
+[Replay a real vLLM page boundary](docs/results/verification-3.md#check-the-worker-against-the-scheduler)
+· [Compare 2, 4 or 6 ranks](docs/collective-capture.md)
+· [Generate a stale copy](docs/counterexamples.md)
+
 ## Quick start
 
 Use Python 3.10+ in a virtual environment. A [Linux x86-64 machine with AVX2](docs/tools.md)
-can run both precompiled tools without a GPU. For a local build before
-the release is online, use the [offline installer](docs/tools.md#offline-setup).
-For the published 3.0 release the commands are
+can run both precompiled tools without a GPU. Use the [offline installer](docs/tools.md#offline-setup)
+for an isolated machine. With access to PyPI and GitHub, run the following commands.
 
 ```sh
 python -m pip install triton-guard==3.0.0 && triton-guard tools install

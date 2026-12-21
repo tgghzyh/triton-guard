@@ -22,7 +22,7 @@ def formal_tools(
                 tools = stack.enter_context(verified_tools())
             except (ValueError, OSError) as exc:
                 raise ValueError(
-                    f"{exc}. Use 'triton-guard tools install' or supply --antt and --rattle"
+                    f"{str(exc).rstrip('.')}. Use 'triton-guard tools install' or supply --antt and --rattle"
                 ) from exc
             yield tools
         return

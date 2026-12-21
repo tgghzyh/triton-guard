@@ -429,7 +429,10 @@ def main(argv: list[str] | None = None) -> int:
             if args.command in ("check-proof", "verify-proof") and args.require_formal:
                 if not args.against:
                     parser.error("--require-formal needs --against")
-                pair = stack.enter_context(formal_tools(args.antt, args.rattle))
+                try:
+                    pair = stack.enter_context(formal_tools(args.antt, args.rattle))
+                except (OSError, ValueError) as exc:
+                    parser.error(f"--require-formal failed: {exc}")
                 args.antt, args.rattle = pair.antt, pair.rattle
             if args.command == "check" and vars(args).pop("installed_rattle"):
                 args.rattle = stack.enter_context(verified_tools()).rattle

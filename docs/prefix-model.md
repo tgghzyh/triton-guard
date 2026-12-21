@@ -180,6 +180,16 @@ at the first failed resume.
   overwrite alone yields `prefix_overwrite`. Otherwise the result is
   `ok`. The independent reader checks both the kind and the failing step.
 
+For each request, `prefix_entry` records the first observed step and
+length in one 64-bit word. A later `prefix_chain` consumes that word,
+checks the alias and requires the sum of extents supplied by the replay
+to match the prior length. It calls `prefix_transition` with the
+observed remap and overwrite counts. A successful resume returns a strictly
+larger word. A failed resume returns the prior word and stops the history.
+Even the maximum step and length can be represented. The
+[growth theorem](../rattle/theory/README.md#state-across-events) sums
+the appended widths across an arbitrary number of successful resumes.
+
 Concrete AnTT goals check arithmetic such as step order, append length,
 page bounds, slot calculations, counter updates and witness order.
 The default commands reconstruct evidence in Python. Use a new recording

@@ -56,7 +56,7 @@ class BindingTests(unittest.TestCase):
                 check_proof(proof, against=trace, expect=kind).binding, "changed"
             )
             manifest = json.loads((proof / "manifest.json").read_text())
-            self.assertEqual(manifest["schema"], 2)
+            self.assertEqual(manifest["schema"], 3)
             self.assertEqual(
                 manifest["calls"][-1], ["consume", [4, 5, 4, 2, 2, 2, 2], 5]
             )

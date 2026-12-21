@@ -537,13 +537,47 @@ class TestSpeculationModel(unittest.TestCase):
             self.assertEqual(result["calls"][-2], ("edge_issue", [4, node, 0, 0], 1))
             self.assertEqual(result["calls"][-1], ("edge", [4, node, 0, 0], False))
 
+    def test_state_rejects_selection_substitution_and_reuse_before_copy(self):
+        rows = [
+            VERIFY,
+            RESOLVE,
+            COPY,
+            *[event | {"generation": 10} for event in REJECT],
+        ]
+        proof = analyze(rows)
+        indexed = [
+            (i, args, value)
+            for i, (cmd, args, value) in enumerate(proof["calls"])
+            if cmd == "round_chain"
+        ]
+        self.assertEqual(
+            [divmod(word, 2**32) for _, _, word in indexed],
+            [(8, 0), (8, 3), (8, 2**32 - 2), (10, 0), (10, 2**32 - 2)],
+        )
+        for (_, _, word), (_, args, _) in itertools.pairwise(indexed):
+            self.assertEqual(args[0], word)
+        for i, args, word in indexed:
+            calls = proof["calls"].copy()
+            calls[i] = ("round_chain", args, word + 1)
+            with self.assertRaises(ValueError):
+                audit(rows, calls)
+        stale = analyze([VERIFY, RESOLVE, VERIFY])
+        self.assertEqual(stale["calls"][-1][0], "round_chain")
+        self.assertEqual(stale["calls"][-1][2], 2**64 - 1)
+        for events in ([*ACCEPT, COPY], [*REJECT, RESOLVE], [*REJECT, COPY]):
+            proof = analyze(events)
+            self.assertEqual(
+                [v for c, _, v in proof["calls"] if c == "round_chain"][-1], 2**64 - 1
+            )
+
     def test_complete_rejection_and_duplicate_actions(self):
         result = analyze(REJECT)
         self.assertEqual(result["kind"], "ok")
         self.assertEqual(
-            result["calls"][-3:],
+            result["calls"][-4:],
             [
                 ("resolution", [0, 0], True),
+                ("round_chain", [8 << 32, 1, 1, 1, 2, 8, 8, 0, 0, 1, 0], (9 << 32) - 2),
                 ("round_issue", [8, 1, 8, 0, 0, 8, 8, 2, 2, 0], 0),
                 ("finish_round", [2, 0, 0, 0], True),
             ],

@@ -149,3 +149,50 @@ bad_slice_endpoint : (left right x y : ℕ) → left < right + 1 →
     x < left + 1 → right < y + 1 → x < y
 bad_slice_endpoint left right x y ordered touching after = omega
 ANTT
+
+# If a low word reaches the radix, the high field need not be unique.
+reject bad_state_carry <<'ANTT'
+
+bad_state_carry : (left high : ℕ) → left < 4294967297 →
+    Equal left (high * 4294967296) → Equal high zero
+bad_state_carry left high loose same = omega
+ANTT
+
+reject bad_early_retire <<'ANTT'
+
+bad_early_retire : (pending issued done cancelled : ℕ) →
+    Equal (pending + done + cancelled) issued → pending < 2 →
+    Equal (done + cancelled) issued
+bad_early_retire pending issued done cancelled ledger almost = omega
+ANTT
+
+reject bad_pinned_reuse <<'ANTT'
+
+bad_pinned_reuse : (prior next pending : ℕ) → 0 < pending →
+    Equal next (prior + 1) → Equal next prior
+bad_pinned_reuse prior next pending unfinished reuse = omega
+ANTT
+
+reject bad_prefix_gap <<'ANTT'
+
+bad_prefix_gap : (prior next width : ℕ) →
+    Equal next (prior + width + 1) → Equal next (prior + width)
+bad_prefix_gap prior next width missing = omega
+ANTT
+
+reject bad_closed_reopen <<'ANTT'
+
+bad_closed_reopen : (first last code : ℕ) → code < 4294967296 →
+    first * 4294967296 + 4294967294 < last * 4294967296 + code →
+    first < last
+bad_closed_reopen first last code loose later = omega
+ANTT
+
+reject bad_flight_epoch <<'ANTT'
+
+bad_flight_epoch : (idle next epoch current : ℕ) →
+    Equal idle (epoch * 4294967296) →
+    Equal next ((current + 1) * 4294967296) →
+    Equal next (idle + 4294967296)
+bad_flight_epoch idle next epoch current start finish = omega
+ANTT

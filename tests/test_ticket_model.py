@@ -184,8 +184,83 @@ class TicketTests(unittest.TestCase):
         swapped = audited(events)
         self.assertEqual(swapped["kind"], "ok")
         self.assertNotEqual(calls, swapped["calls"])
-        with self.assertRaisesRegex(ValueError, "ticket_link"):
+        with self.assertRaisesRegex(ValueError, "ticket_span"):
             replay(events, calls)
+
+    def test_page_and_ticket_chains_are_consumed_in_independent_orders(self):
+        rows = list(read_events(ROOT / "examples/tickets.jsonl"))
+        evidence = audited(rows)
+        spans = [
+            (args, result)
+            for name, args, result in evidence["calls"]
+            if name == "ticket_span"
+        ]
+        radix = 1 << 32
+        self.assertEqual(
+            [(args[0], result) for args, result in spans],
+            [
+                (0, 2 * radix),
+                (0, 3 * radix + 1),
+                (3 * radix + 1, 1),
+                (2 * radix, 1),
+                (0, 8 * radix + 2),
+                (8 * radix + 2, 1),
+            ],
+        )
+        pages = [
+            (args, result)
+            for name, args, result in evidence["calls"]
+            if name == "page_chain"
+        ]
+        self.assertEqual(
+            [divmod(result, radix) for _, result in pages],
+            [(1, 0), (1, 1), (1, 2), (1, 1), (1, 0), (1, 0), (2, 0), (2, 1), (2, 0)],
+        )
+        for (_, before), (args, _) in itertools.pairwise(pages):
+            self.assertEqual(args[0], before)
+        terminal = audited([START, PLAN, DONE, DONE])
+        self.assertEqual(terminal["calls"][-3][0], "ticket_span")
+        self.assertEqual(terminal["calls"][-3][1][0], 1)
+        self.assertEqual(terminal["calls"][-3][2], 2**64 - 1)
+
+    def test_certificate_counts_completed_and_cancelled_prefixes(self):
+        with TemporaryDirectory() as temp:
+            for sample, claims in (
+                (
+                    "tickets",
+                    [
+                        "Equal (1 + 0 + 1) 2",
+                        "Equal (0 + 1 + 1) 2",
+                        "Equal (1 + 1) 2",
+                        "Equal (0 + 2 + 1) 3",
+                    ],
+                ),
+                ("tickets-reuse", ["(0 + 0) < 1"]),
+            ):
+                proof = Path(temp) / sample
+                prove_trace(ROOT / f"examples/{sample}.jsonl", proof, model="tickets")
+                source = "\n".join(
+                    p.read_text(encoding="utf-8")
+                    for p in proof.glob("part-*/src/Lib.antt")
+                )
+                for claim in claims:
+                    self.assertIn(claim, source)
+
+    def test_premature_reuse_must_reject_the_carried_page_state(self):
+        for tail, mode in [
+            (dict(START, op="release"), 2),
+            (dict(START, generation=8), 1),
+            (dict(START, op="detach", block=2, target=5, target_generation=8), 1),
+        ]:
+            events = [START, PLAN, tail]
+            calls = audited(events)["calls"]
+            name, args, result = calls[-2]
+            self.assertEqual(
+                (name, args[0], args[-1]), ("page_chain", 7 * 2**32 + 1, mode)
+            )
+            self.assertEqual(result, 2**64 - 1)
+            with self.assertRaisesRegex(ValueError, "page chain"):
+                replay(events, calls[:-2] + [(name, args, 8 * 2**32), calls[-1]])
 
     def test_link_uses_event_position_even_when_all_steps_equal(self):
         events = [START, PLAN, dict(PLAN, ticket=0), dict(CANCEL, ticket=0), DONE]

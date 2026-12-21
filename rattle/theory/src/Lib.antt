@@ -330,3 +330,108 @@ separated_slices n cursor start finish ranges links x y =
         (epoch_chain n cursor (λ j h.
             row_order (cursor j) (cursor (suc j)) (start j) (finish j)
                 (ranges j h) (links j h)))
+
+-- The low field of each state word fits in 32 bits. An entry cannot
+-- silently borrow a pending count, selection or length from another tag.
+pub state_injective : (first left second right : ℕ) →
+    left < 4294967296 → right < 4294967296 →
+    Equal (first * 4294967296 + left) (second * 4294967296 + right) →
+    (Equal first second) × (Equal left right)
+state_injective first left second right small bounded same = (omega, omega)
+
+-- A successful release, share or reuse is a fence. Count all earlier
+-- issuances and both terminal actions on this page, not just the last ID.
+retirement_balance : (pending issued done cancelled : ℕ) →
+    Equal (pending + done + cancelled) issued → Equal pending zero →
+    Equal (done + cancelled) issued
+retirement_balance pending issued done cancelled ledger clear = omega
+
+pub retirement_requires_drain : (n : ℕ) → (pending issued done cancelled : ℕ → ℕ) →
+    Equal (pending zero) zero →
+    ((j : ℕ) → j < n → Equal (pending j + issued j)
+        (pending (suc j) + done j + cancelled j)) →
+    (mode : ℕ) → (mode < 3 → Equal (pending n) zero) → mode < 3 →
+    Equal (memberships n done + memberships n cancelled) (memberships n issued)
+retirement_requires_drain n pending issued done cancelled initial steps mode fence retire =
+    retirement_balance (pending n) (memberships n issued)
+        (memberships n done) (memberships n cancelled)
+        (pending_balance n pending issued done cancelled initial steps) (fence retire)
+
+-- Project a nonempty outstanding window onto one physical page. Start
+-- immediately after a plan. A final completion can drain the count.
+-- The page_chain postcondition forces a ticket operation at every edge.
+-- owner_member preserves any tracked alias on its read or write action.
+pub pinned_history : (n : ℕ) → (pending mode tag member : ℕ → ℕ) →
+    ((j : ℕ) → j < n → 0 < pending j) →
+    ((j : ℕ) → j < n → 0 < pending j → 2 < mode j) →
+    ((j : ℕ) → j < n → 2 < mode j → Equal (tag j) (tag (suc j))) →
+    ((j : ℕ) → j < n → 2 < mode j → Equal (member j) (member (suc j))) →
+    (Equal (tag zero) (tag n)) × (Equal (member zero) (member n))
+pinned_history n pending mode tag member live guarded epoch alias =
+    (retained n tag (λ j h. epoch j h (guarded j h (live j h))),
+     retained n member (λ j h. alias j h (guarded j h (live j h))))
+
+-- At every accepted prefix_chain, the cached length is the previous
+-- length. Each newly written interval contributes exactly its width.
+append_step : (initial prior next total width : ℕ) →
+    Equal prior (initial + total) → Equal next (prior + width) →
+    Equal next (initial + (total + width))
+append_step initial prior next total width history step = omega
+
+pub prefix_growth : (n : ℕ) → (length width : ℕ → ℕ) →
+    ((j : ℕ) → j < n → Equal (length (suc j)) (length j + width j)) →
+    Equal (length n) (length zero + memberships n width)
+unfolding memberships
+prefix_growth zero length width _ = omega
+prefix_growth (suc n) length width steps =
+    append_step (length zero) (length n) (length (suc n))
+        (memberships n width) (width n)
+        (prefix_growth n length width (λ j h. steps j (omega))) (steps n (omega))
+
+-- Verification starts a speculative row at code 0. A live selection
+-- has a positive code below the closed marker. Every committed event
+-- after the first strictly advances the packed word, including reuse.
+closed_distance : (n first last code : ℕ) → 0 < n → code < 4294967295 →
+    first * 4294967296 + 4294967294 + n < last * 4294967296 + code + 1 →
+    first < last
+closed_distance n first last code later bounded chain = omega
+
+pub closed_row_advances : (n : ℕ) → (tag code : ℕ → ℕ) → 0 < n →
+    Equal (code zero) 4294967294 → code n < 4294967295 →
+    ((j : ℕ) → j < n →
+        tag j * 4294967296 + code j < tag (suc j) * 4294967296 + code (suc j)) →
+    tag zero < tag n
+closed_row_advances n tag code later closed bounded steps =
+    closed_distance n (tag zero) (tag n) (code n) later bounded
+        (omega (strict_epochs n (λ j. tag j * 4294967296 + code j) steps))
+
+-- With both halves admitted, the completion has consumed exactly
+-- the token from the preceding enqueue on this buffer.
+flight_pair : (idle live next epoch current token : ℕ) →
+    Equal idle (epoch * 4294967296) →
+    Equal live (epoch * 4294967296 + token) →
+    Equal live (current * 4294967296 + token) →
+    Equal next ((current + 1) * 4294967296) →
+    Equal next (idle + 4294967296)
+flight_pair idle live next epoch current token start sent matched finish = omega
+
+flight_next : (first old next n : ℕ) → Equal old (first + n * 4294967296) →
+    Equal next (old + 4294967296) →
+    Equal next (first + suc n * 4294967296)
+flight_next first old next n history pair = omega
+
+pub completed_cycles : (n : ℕ) → (idle live epoch current token : ℕ → ℕ) →
+    ((j : ℕ) → j < n → Equal (idle j) (epoch j * 4294967296)) →
+    ((j : ℕ) → j < n → Equal (live j) (epoch j * 4294967296 + token j)) →
+    ((j : ℕ) → j < n → Equal (live j) (current j * 4294967296 + token j)) →
+    ((j : ℕ) → j < n → Equal (idle (suc j)) ((current j + 1) * 4294967296)) →
+    Equal (idle n) (idle zero + n * 4294967296)
+completed_cycles zero idle live epoch current token _ _ _ _ = omega
+completed_cycles (suc n) idle live epoch current token before enqueue consume after =
+    flight_next (idle zero) (idle n) (idle (suc n)) n
+        (completed_cycles n idle live epoch current token
+            (λ j h. before j (omega)) (λ j h. enqueue j (omega))
+            (λ j h. consume j (omega)) (λ j h. after j (omega)))
+        (flight_pair (idle n) (live n) (idle (suc n)) (epoch n) (current n)
+            (token n) (before n (omega)) (enqueue n (omega))
+            (consume n (omega)) (after n (omega)))

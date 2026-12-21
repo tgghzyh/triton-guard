@@ -193,6 +193,21 @@ for both executions. This detects a truncated declaration even when all
 three arrays are shortened to match it. See the [coverage check](trace-proofs.md#check-an-independent-schedule)
 to enforce this in CI.
 
+## Follow a physical block across events
+
+`page_chain` consumes the previous result for that block. Its high field
+stores the generation. The low field counts outstanding writes and stays
+zero for the original ownership format. File positions are one-based,
+so a missing predecessor is distinct from the first event. Two operations
+at the same scheduler step still have a strict order. The contract calls
+`lease_guard` to check the allocation or the page's pending count. Reuse
+requires zero references, no pending writes and the next generation.
+
+A detach stages two state words at the same position, one per block.
+The replay publishes both only after the copy checks and `detach_commit`
+succeed. See the [finite-history proofs](../rattle/theory/README.md#state-across-events)
+for the assumptions about page identity and membership across events.
+
 ## Scope
 
 [Rattle](../rattle/src/lib.rt) specifies the scalar transitions for all

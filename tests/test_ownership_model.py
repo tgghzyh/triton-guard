@@ -69,6 +69,9 @@ class TestOwnershipModel(unittest.TestCase):
         for name, _, value in got["calls"]:
             if name in ("owner_issue", "cow_issue"):
                 self.assertEqual(value, 0)
+            elif name == "page_chain":
+                self.assertIs(type(value), int)
+                self.assertLess(value, 2**64 - 1)
             elif name.startswith("owner_") and name != "owner_post":
                 self.assertIs(type(value), int)
                 self.assertLess(value, 2**32)
@@ -192,6 +195,41 @@ class TestOwnershipModel(unittest.TestCase):
                     replay(events, ordered[:-1] + [(name, wrong, True)])
         with self.assertRaisesRegex(ValueError, "atomic detach"):
             replay(events, ordered[:-1] + [(name, values, False)])
+
+    def test_cross_page_chain_carries_detach_and_reuse(self):
+        events = [
+            event("alloc"),
+            event("share", "r1"),
+            detach("r1"),
+            event("release"),
+            event("alloc", "r2", generation=2),
+            event("write", "r1", block=2),
+        ]
+        result = analyze(events)
+        edges = calls(result, "page_chain")
+        packed = 1 << 32
+        self.assertEqual(
+            edges,
+            [
+                ([0, 5, 5, 0, 1, 0, 1, 0, 0, 0, 0], packed),
+                ([packed, 5, 5, 1, 2, 1, 1, 1, 0, 0, 2], packed),
+                ([packed, 5, 5, 2, 3, 1, 1, 2, 0, 0, 2], packed),
+                ([0, 2, 2, 0, 3, 0, 1, 0, 0, 0, 0], packed),
+                ([packed, 5, 5, 3, 4, 1, 1, 1, 0, 0, 2], packed),
+                ([packed, 5, 5, 4, 5, 1, 2, 0, 0, 0, 1], 2 * packed),
+                ([packed, 2, 2, 3, 6, 1, 1, 1, 0, 0, 2], packed),
+            ],
+        )
+        ordered = result["calls"]
+        name, args, answer = ordered[-1]
+        self.assertEqual(name, "page_chain")
+        for field in range(len(args)):
+            changed = args.copy()
+            changed[field] += 1
+            with self.assertRaisesRegex(ValueError, "page_chain"):
+                replay(events, ordered[:-1] + [(name, changed, answer)])
+        with self.assertRaisesRegex(ValueError, "page chain"):
+            replay(events, ordered[:-1] + [(name, args, answer + 1)])
 
     def test_large_copy_stops_at_the_obligation_limit(self):
         words = [0] * 40000

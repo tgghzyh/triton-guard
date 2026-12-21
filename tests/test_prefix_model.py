@@ -46,6 +46,41 @@ def audit(events, calls):
 
 
 class TestPrefixModel(unittest.TestCase):
+    def test_step_length_chain_across_interleaving_and_block_change(self):
+        events = [
+            batch(0, ("r0", 0, 1, [0])),
+            batch(1, ("r1", 0, 1, [1])),
+            batch(2, ("r0", 1, 2, [0])),
+            batch(3, ("r0", 2, 2, [2])),
+        ]
+        result = analyze(events)
+        calls = result["calls"]
+        self.assertEqual(audit(events, calls), ("page_changed", 3))
+        word = (2 << 32) + 2
+        self.assertEqual(
+            commands(result, "prefix_chain"),
+            [
+                ([1, 0, 0, 0, 2, 1, 1, 1, 2, 0, 0], word),
+                ([word, 0, 0, 2, 3, 2, 2, 2, 2, 1, 0], word),
+            ],
+        )
+        for i, (cmd, args, value) in enumerate(calls):
+            if cmd in ("prefix_chain", "prefix_entry"):
+                altered = calls.copy()
+                altered[i] = (cmd, args, value + 1)
+                with self.assertRaises(ValueError):
+                    audit(events, altered)
+
+    def test_prefix_chain_preserves_full_u64_domain(self):
+        limit = 2**32 - 1
+        events = [
+            batch(limit - 1, ("r0", limit, limit, [0]), size=limit),
+            batch(limit, ("r0", limit, limit, [0]), size=limit),
+        ]
+        result = analyze(events)
+        self.assertEqual(audit(events, result["calls"]), ("ok", None))
+        self.assertEqual(commands(result, "prefix_chain")[0][1], 2**64 - 1)
+
     def test_replay_links_earlier_results_to_later_inputs(self):
         events = [
             batch(0, ("r0", 0, 6, [1, 2])),
@@ -304,7 +339,7 @@ class TestPrefixModel(unittest.TestCase):
         ]
         result = analyze(events)
         self.assertEqual(result["kind"], "ok")
-        self.assertEqual(len(result["calls"]), 13)
+        self.assertEqual(len(result["calls"]), 15)
         self.assertEqual(len(commands(result, "protect")), 4)
         self.assertEqual(len(commands(result, "mapped")), 1)
         self.assertEqual(

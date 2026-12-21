@@ -22,7 +22,7 @@ A kernel that uses the live width as its pitch starts it at element 2.
 Both addresses fit in memory, so a bounds check alone misses the error.
 
 This small [Rattle](https://github.com/anthropics/rattle) library states
-62 contracts for address arithmetic, page history and snapshot selection.
+71 contracts for address arithmetic, page history, snapshot selection and collective buffers.
 Layout offsets count **elements**.
 Rows start at zero, the innermost stride is one and dimensions are `u32`.
 Here `stride` is the physical distance between row starts and `pitch` is
@@ -88,6 +88,30 @@ the model guide to the corresponding inputs.
 | [Coverage](../docs/trace-proofs.md#check-an-independent-schedule) | `planned_row`, `snapshot_extent`, `event_order` | Match each alias and logical slice, check all three snapshot lengths and validate step order. |
 | [Layouts](../docs/layout-contracts.md) | `layout_inside`, `layout_last_safe`, `layout_boundary`, `layout_first`, `layout_kind` | Check the storage bound, signed limit and adjacent products, then return the first offending row and its cause. |
 
+## State carried between events
+
+The checker maintains one history per request, page, ticket ID or draft row.
+The next call consumes the previous admitted result for that key. Each
+64-bit word packs two unsigned 32-bit fields as `high * 2^32 + low`.
+The [inductive proofs](theory/README.md) explain the connection between
+local contracts and a finite history. The `state_injective` theorem rules
+out two different field pairs representing the same word.
+
+| Model | Rattle functions | State carried across events |
+| --- | --- | --- |
+| [Prefix](../docs/prefix-model.md) | `prefix_entry`, `prefix_chain` | Step and full length of the last admitted observation. A failed resume leaves the old word unchanged. |
+| [Ownership](../docs/ownership-model.md) | `lease_guard`, `page_chain` | Generation and pending count on a physical page. Both sides of a detach stage updates at one event position. |
+| [Tickets](../docs/ticket-model.md) | `ticket_span` | Unseen, a receipt containing the plan's event position and ticket ID, or spent. The page chain also checks the pending count. |
+| [Speculation](../docs/speculation-model.md) | `round_chain` | Generation and either an open row, its selected node code or a closed marker. Only a closed row can start a newer generation. |
+| Collective buffers | `collective`, `flight`, `joined` | Match the scheduled header, carry the buffer epoch and live operation token, and compare nonempty enqueue counts. |
+
+The driver evaluates every call with explicit inputs. Python still
+associates each event with a history and threads the predicted state.
+Formal replay compares every predicted output with the compiled driver.
+An independent reader reconstructs those associations and checks that
+the calls and results match. Generate fresh schema 3 evidence from the
+original JSONL to include these checks.
+
 The [sequence lemmas](theory/src/Lib.antt) connect adjacent transitions.
 `reference_balance` counts gains and losses over a finite history.
 `frozen_generation` preserves a shared page's read-only flag within its epoch.
@@ -135,7 +159,7 @@ bash rattle/theory/check.sh ../anthropics-rattle/antt/target/release/antt
 ```
 
 The script runs `antt check --no-cache rattle/theory/src` and then checks
-seventeen separate copies containing false claims. Examples include a
+23 separate copies containing false claims. Examples include a
 touching interval treated as an overlap, a stale generation treated as
 current and a sibling treated as the accepted parent. Each check must
 reject the specific claim. The project needs only AnTT's
@@ -187,7 +211,7 @@ bash rattle/check.sh ../anthropics-rattle
 
 For later runs only the last command is needed. The script copies the
 library into a temporary package in the writable Rattle checkout. It
-builds the library with proofs enabled and checks 62 independent
+builds the library with proofs enabled and checks 71 independent
 changes. For example, relaxing the strict step comparison allows a write
 in the owner's previous step. Comparing the retained word twice loses the
 check on the destination. Dropping the equality on the last accepted
@@ -253,7 +277,7 @@ printed output, Python classification and mapping to the kernels have no
 functional proof. This replay tests agreement on a finite corpus.
 
 The driver accepts several fixed-arity operations in one invocation,
-preserving output order. The [412 history controls](replay/model-cases.json)
+preserving output order. The [529 history controls](replay/model-cases.json)
 and [73 layout controls](replay/layout-cases.json) include invalid transitions,
 valid transitions and machine-width limits.
 

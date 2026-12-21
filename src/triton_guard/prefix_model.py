@@ -91,6 +91,7 @@ class _Proof:
     calls: list[_Call] = field(default_factory=list)
     goals: list[str] = field(default_factory=list)
     resumes: int = 0
+    words: dict[str, int] = field(default_factory=dict)
 
     def _bound(self) -> None:
         if max(len(self.calls), len(self.goals)) > 65536:
@@ -278,12 +279,13 @@ class _Proof:
                 f"{new.prefix} < {new.length} + 1",
             ]
         )
-        changed = hits = 0
+        changed = hits = covered = 0
         first = None
         remap = None
         seen: set[int] = set()
         for logical, page in enumerate(old.pages):
             current, cached, changed = self._mapping(old, new, logical, page, changed)
+            covered += cached
             if current is None:
                 # Shortened tables are possible only with a prefix-length error.
                 continue
@@ -313,6 +315,37 @@ class _Proof:
         if max(changed, hits) >= 1 << 32:
             raise ValueError("prefix transition counts exceed u32")
         code = 1 if old.length != new.prefix else 2 if changed else 3 if hits else 0
+        prior = self.words[old.alias]
+        word = prior if code else (new.step << 32) + new.length
+        self.calls.append(
+            (
+                "prefix_chain",
+                [
+                    prior,
+                    self.aliases[old.alias],
+                    self.aliases[new.alias],
+                    old.step,
+                    new.step,
+                    old.length,
+                    covered,
+                    new.prefix,
+                    new.length,
+                    changed,
+                    hits,
+                ],
+                word,
+            )
+        )
+        self.goals.extend(
+            (
+                f"Equal ({old.step} * 4294967296 + {old.length}) {prior}",
+                f"Equal {old.length} {covered}",
+                f"Equal {prior} {word}" if code else f"{prior} < {word}",
+            )
+        )
+        if not code:
+            self.goals.append(f"Equal ({new.step} * 4294967296 + {new.length}) {word}")
+            self.words[new.alias] = word
         self.calls.append(("diagnosis", [old.length, new.prefix, changed, hits], code))
         self.calls.append(
             (
@@ -394,6 +427,14 @@ def analyze(events: list[_Event]) -> _Event:
                         calls=proof.calls,
                         goals=proof.goals,
                     )
+            else:
+                word = (row.step << 32) + row.length
+                proof.words[name] = word
+                proof.calls.append(("prefix_entry", [row.step, row.length], word))
+                proof.goals.append(
+                    f"Equal ({row.step} * 4294967296 + {row.length}) {word}"
+                )
+                proof._bound()
             last[name] = row
         _index_writes(event, proof.writes)
     if not reference.ok:

@@ -7,6 +7,152 @@ fn main() {
     // A single invocation can replay several fixed-arity decisions.
     // The caller checks one response for each command in the original order.
     while let Some(first) = args.next() {
+        if first.as_str() == "prefix_entry" {
+            let step: u32 = args.next().unwrap().parse().unwrap();
+            let length: u32 = args.next().unwrap().parse().unwrap();
+            let result = rowguard::prefix_entry(
+                step, length
+            );
+            println!("{result}");
+            continue;
+        }
+        if first.as_str() == "prefix_chain" {
+            let prior: u64 = args.next().unwrap().parse().unwrap();
+            let owner: u32 = args.next().unwrap().parse().unwrap();
+            let actor: u32 = args.next().unwrap().parse().unwrap();
+            let earlier: u32 = args.next().unwrap().parse().unwrap();
+            let step: u32 = args.next().unwrap().parse().unwrap();
+            let length: u32 = args.next().unwrap().parse().unwrap();
+            let covered: u32 = args.next().unwrap().parse().unwrap();
+            let prefix: u32 = args.next().unwrap().parse().unwrap();
+            let end: u32 = args.next().unwrap().parse().unwrap();
+            let changes: u32 = args.next().unwrap().parse().unwrap();
+            let hits: u32 = args.next().unwrap().parse().unwrap();
+            let result = rowguard::prefix_chain(
+                prior, owner, actor, earlier, step, length,
+                covered, prefix, end, changes, hits
+            );
+            println!("{result}");
+            continue;
+        }
+        if first.as_str() == "round_chain" {
+            let prior: u64 = args.next().unwrap().parse().unwrap();
+            let previous_row: u32 = args.next().unwrap().parse().unwrap();
+            let row: u32 = args.next().unwrap().parse().unwrap();
+            let last: u32 = args.next().unwrap().parse().unwrap();
+            let position: u32 = args.next().unwrap().parse().unwrap();
+            let current: u32 = args.next().unwrap().parse().unwrap();
+            let tag: u32 = args.next().unwrap().parse().unwrap();
+            let owner: u32 = args.next().unwrap().parse().unwrap();
+            let actor: u32 = args.next().unwrap().parse().unwrap();
+            let mode: u32 = args.next().unwrap().parse().unwrap();
+            let code: u32 = args.next().unwrap().parse().unwrap();
+            assert!(mode <= 2);
+            let result = rowguard::round_chain(
+                prior, previous_row, row, last, position, current,
+                tag, owner, actor, mode, code
+            );
+            println!("{result}");
+            continue;
+        }
+        if first.as_str() == "collective" {
+            let cursor: u32 = args.next().unwrap().parse().unwrap();
+            let ordinal: u32 = args.next().unwrap().parse().unwrap();
+            let key: u32 = args.next().unwrap().parse().unwrap();
+            let planned: u32 = args.next().unwrap().parse().unwrap();
+            let words: u32 = args.next().unwrap().parse().unwrap();
+            let count: u32 = args.next().unwrap().parse().unwrap();
+            let dtype: u32 = args.next().unwrap().parse().unwrap();
+            let reference: u32 = args.next().unwrap().parse().unwrap();
+            let result = rowguard::collective(
+                cursor, ordinal, key, planned, words, count,
+                dtype, reference
+            );
+            println!("{result}");
+            continue;
+        }
+        if first.as_str() == "flight" {
+            let state: u64 = args.next().unwrap().parse().unwrap();
+            let epoch: u32 = args.next().unwrap().parse().unwrap();
+            let action: u32 = args.next().unwrap().parse().unwrap();
+            let token: u32 = args.next().unwrap().parse().unwrap();
+            assert!(action > 0);
+            assert!(action <= 3);
+            assert!(token > 0);
+            let result = rowguard::flight(
+                state, epoch, action, token
+            );
+            println!("{result}");
+            continue;
+        }
+        if first.as_str() == "joined" {
+            let expected: u32 = args.next().unwrap().parse().unwrap();
+            let observed: u32 = args.next().unwrap().parse().unwrap();
+            let result = rowguard::joined(
+                expected, observed
+            );
+            println!("{result}");
+            continue;
+        }
+        if first.as_str() == "lease_guard" {
+            let mode: u32 = args.next().unwrap().parse().unwrap();
+            let current: u32 = args.next().unwrap().parse().unwrap();
+            let tag: u32 = args.next().unwrap().parse().unwrap();
+            let refs: u32 = args.next().unwrap().parse().unwrap();
+            let pending: u32 = args.next().unwrap().parse().unwrap();
+            let after: u32 = args.next().unwrap().parse().unwrap();
+            assert!(mode <= 5);
+            let result = rowguard::lease_guard(
+                mode, current, tag, refs, pending, after
+            );
+            println!("{result}");
+            continue;
+        }
+        if first.as_str() == "page_chain" {
+            let prior: u64 = args.next().unwrap().parse().unwrap();
+            let previous_block: u32 = args.next().unwrap().parse().unwrap();
+            let block: u32 = args.next().unwrap().parse().unwrap();
+            let previous: u32 = args.next().unwrap().parse().unwrap();
+            let position: u32 = args.next().unwrap().parse().unwrap();
+            let current: u32 = args.next().unwrap().parse().unwrap();
+            let tag: u32 = args.next().unwrap().parse().unwrap();
+            let refs: u32 = args.next().unwrap().parse().unwrap();
+            let pending: u32 = args.next().unwrap().parse().unwrap();
+            let after: u32 = args.next().unwrap().parse().unwrap();
+            let mode: u32 = args.next().unwrap().parse().unwrap();
+            assert!(mode <= 5);
+            let result = rowguard::page_chain(
+                prior, previous_block, block, previous, position, current,
+                tag, refs, pending, after, mode
+            );
+            println!("{result}");
+            continue;
+        }
+        if first.as_str() == "ticket_span" {
+            let receipt: u64 = args.next().unwrap().parse().unwrap();
+            let phase: u32 = args.next().unwrap().parse().unwrap();
+            let action: u32 = args.next().unwrap().parse().unwrap();
+            let ticket: u32 = args.next().unwrap().parse().unwrap();
+            let issued_ticket: u32 = args.next().unwrap().parse().unwrap();
+            let position: u32 = args.next().unwrap().parse().unwrap();
+            let issued: u32 = args.next().unwrap().parse().unwrap();
+            let owner: u32 = args.next().unwrap().parse().unwrap();
+            let actor: u32 = args.next().unwrap().parse().unwrap();
+            let page: u32 = args.next().unwrap().parse().unwrap();
+            let block: u32 = args.next().unwrap().parse().unwrap();
+            let issued_tag: u32 = args.next().unwrap().parse().unwrap();
+            let tag: u32 = args.next().unwrap().parse().unwrap();
+            assert!(phase <= 3);
+            assert!(action > 0);
+            assert!(action <= 3);
+            let result = rowguard::ticket_span(
+                receipt, phase, action, ticket, issued_ticket, position,
+                issued, owner, actor, page, block, issued_tag,
+                tag
+            );
+            println!("{result}");
+            continue;
+        }
         if first.as_str() == "owner_issue" {
             let action: u32 = args.next().unwrap().parse().unwrap();
             let known: u32 = args.next().unwrap().parse().unwrap();

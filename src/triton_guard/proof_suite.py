@@ -30,6 +30,8 @@ _Call = tuple[str, tuple[int, ...], bool | int]
 # A known true and false control for every Boolean contract. A successful
 # trace alone cannot distinguish the correct driver from a constant answer.
 _CONTROLS: dict[str, tuple[tuple[int, ...], tuple[int, ...]]] = {
+    "joined": ((3, 3), (2, 1)),
+    "lease_guard": ((1, 7, 8, 0, 0, 0), (1, 7, 8, 0, 1, 0)),
     "layout_inside": ((3, 2, 5, 12), (3, 2, 5, 11)),
     "layout_boundary": ((4, 32, 536870912), (4, 32, 536870911)),
     "transition": ((0, 1, 2, 2, 3, 0, 0), (0, 1, 2, 2, 3, 0, 1)),
@@ -64,6 +66,28 @@ _CONTROLS: dict[str, tuple[tuple[int, ...], tuple[int, ...]]] = {
     ),
 }
 _NUMERIC: dict[str, tuple[tuple[tuple[int, ...], int], tuple[tuple[int, ...], int]]] = {
+    "prefix_entry": (((1, 2), 2**32 + 2), ((0, 0), 0)),
+    "prefix_chain": (
+        ((2**32 + 2, 1, 1, 1, 3, 2, 2, 2, 4, 0, 0), 3 * 2**32 + 4),
+        ((2**32 + 2, 1, 1, 1, 3, 2, 1, 2, 4, 0, 0), 2**32 + 2),
+    ),
+    "round_chain": (
+        ((2**32 + 3, 4, 4, 2, 3, 1, 1, 2, 2, 2, 3), 2**33 - 2),
+        ((2**32 + 2, 4, 4, 2, 3, 1, 1, 2, 2, 2, 3), 2**64 - 1),
+    ),
+    "collective": (
+        ((0, 0, 1, 1, 3, 3, 2, 2), 1),
+        ((0, 0, 1, 2, 3, 3, 2, 2), 0),
+    ),
+    "flight": (((1, 0, 2, 1), 2**32), ((1, 0, 1, 2), 2**64 - 1)),
+    "page_chain": (
+        ((7 * 2**32 + 1, 5, 5, 2, 4, 7, 7, 1, 1, 0, 4), 7 * 2**32),
+        ((7 * 2**32 + 1, 5, 5, 2, 4, 7, 8, 0, 1, 0, 1), 2**64 - 1),
+    ),
+    "ticket_span": (
+        ((2 * 2**32 + 4, 1, 2, 4, 4, 3, 2, 0, 0, 5, 5, 7, 7), 1),
+        ((2 * 2**32 + 3, 1, 2, 4, 4, 3, 2, 0, 0, 5, 5, 7, 7), 2**64 - 1),
+    ),
     "layout_first": (((1, 1, 2, 32), 0), ((3, 2**30, 2**30, 32), 2)),
     "layout_kind": (((2, 1, 2, 32, 2), 2), ((2, 1, 2**31, 32, 2), 3)),
     "layout_last_safe": (((1, 64), 2**63 - 1), ((2**31, 32), 0)),
@@ -105,6 +129,13 @@ _NUMERIC: dict[str, tuple[tuple[tuple[int, ...], int], tuple[tuple[int, ...], in
     "copy_issue": (((3, 3, 0, 7, 1, 7), 0), ((3, 2**32, 0, 7, 1, 6), 2)),
 }
 _WIDE_RESULTS = {
+    "prefix_entry",
+    "prefix_chain",
+    "round_chain",
+    "collective",
+    "flight",
+    "page_chain",
+    "ticket_span",
     "layout_last_safe",
     "slot",
     "select",
@@ -119,6 +150,11 @@ _WIDE_RESULTS = {
     "planned_row",
 }
 _WIDE_ARGS = {
+    "prefix_chain": (0,),
+    "round_chain": (0,),
+    "flight": (0,),
+    "page_chain": (0,),
+    "ticket_span": (0,),
     "round_issue": (0,),
     "copy_issue": (1,),
     "layout_inside": (3,),
@@ -295,17 +331,9 @@ def _derive_trace(
         plan_sha,
     )
     files = ["manifest.json"]
-    for start in range(0, len(claims), _BATCH):
-        folder = f"part-{start // _BATCH:03d}"
-        project = work / folder
-        (project / "src").mkdir(parents=True)
-        (project / "antt-project.json").write_bytes(
-            _json({"name": "history", "native-extensions": ["nat"]})
-        )
-        (project / "src/Lib.antt").write_bytes(_source(claims[start : start + _BATCH]))
-        files.extend([f"{folder}/antt-project.json", f"{folder}/src/Lib.antt"])
+    files.extend(_write_projects(work, claims))
     (work / "manifest.json").write_bytes(
-        _json(dict(schema=2, report=asdict(report), calls=calls, claim_order=order))
+        _json(dict(schema=3, report=asdict(report), calls=calls, claim_order=order))
     )
     return report, calls, files
 
@@ -386,8 +414,12 @@ def check_proof(
     if require_coverage and coverage is None:
         raise ValueError("--require-coverage needs --coverage")
     root = Path(directory)
+    data = json.loads(_read(root, "manifest.json"), object_pairs_hook=unique_fields)
+    if isinstance(data, dict) and data.get("schema") in (1, 2):
+        raise ValueError(
+            "history certificates now use schema 3. Run prove again on the original JSONL"
+        )
     if model is None:
-        data = json.loads(_read(root, "manifest.json"), object_pairs_hook=unique_fields)
         try:
             model = data["report"]["model"]
         except (TypeError, KeyError) as error:
@@ -405,24 +437,53 @@ def check_proof(
                 "changed",
                 error=f"{changed} differs from reconstruction",
             )
-        a = r = "not_run"
-        errors = []
-        if antt:
-            for part in sorted(work.glob("part-*")):
-                passed, code = _check_antt(antt, part)
-                if not passed:
-                    a = "failed"
-                    errors.append(f"AnTT failed for {part.name} (exit {code})")
-                    break
-            else:
-                a = "passed"
-        if rattle:
-            for batch, (args, expected) in enumerate(_batches(calls)):
-                code, output = _invoke(rattle, args, work)
-                if code or output != "\n".join(expected):
-                    r = "failed"
-                    errors.append(f"Rattle disagreement in batch {batch} (exit {code})")
-                    break
-            else:
-                r = "passed"
-        return TraceVerification(report, expect, "matched", a, r, ". ".join(errors))
+        return _replay(work, report, expect, calls, antt, rattle)
+
+
+def _write_projects(work: Path, claims: list[str]) -> list[str]:
+    if not claims:
+        raise ValueError("empty formal project")
+    files: list[str] = []
+    for start in range(0, len(claims), _BATCH):
+        folder = f"part-{start // _BATCH:03d}"
+        project = work / folder
+        (project / "src").mkdir(parents=True)
+        (project / "antt-project.json").write_bytes(
+            _json({"name": "history", "native-extensions": ["nat"]})
+        )
+        (project / "src/Lib.antt").write_bytes(_source(claims[start : start + _BATCH]))
+        files.extend([f"{folder}/antt-project.json", f"{folder}/src/Lib.antt"])
+    return files
+
+
+def _replay(
+    work: Path,
+    report: TraceProof,
+    expect: str,
+    calls: list[_Call],
+    antt: str | Path | None,
+    rattle: str | Path | None,
+) -> TraceVerification:
+    if not calls or not any(work.glob("part-*")):
+        raise ValueError("no obligations to replay")
+    a = r = "not_run"
+    errors = []
+    if antt:
+        for part in sorted(work.glob("part-*")):
+            passed, code = _check_antt(antt, part)
+            if not passed:
+                a = "failed"
+                errors.append(f"AnTT failed for {part.name} (exit {code})")
+                break
+        else:
+            a = "passed"
+    if rattle:
+        for batch, (args, expected) in enumerate(_batches(calls)):
+            code, output = _invoke(rattle, args, work)
+            if code or output != "\n".join(expected):
+                r = "failed"
+                errors.append(f"Rattle disagreement in batch {batch} (exit {code})")
+                break
+        else:
+            r = "passed"
+    return TraceVerification(report, expect, "matched", a, r, ". ".join(errors))

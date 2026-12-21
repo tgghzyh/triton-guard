@@ -18,7 +18,16 @@ def _required(calls: list[_Call]) -> Iterator[str]:
     # Keep every occurrence until after the check. Only the input stream
     # is available here, never the model's state or its fact list.
     for name, args, result in calls:
-        if name == "mapped":
+        if name == "prefix_entry":
+            yield f"Equal ({args[0]} * 4294967296 + {args[1]}) {result}"
+        elif name == "prefix_chain":
+            prior, _, _, old, step, length, covered, _, end, _, _ = args
+            yield f"Equal ({old} * 4294967296 + {length}) {prior}"
+            yield f"Equal {length} {covered}"
+            yield _relation(prior, result)
+            if result != prior:
+                yield f"Equal ({step} * 4294967296 + {end}) {result}"
+        elif name == "mapped":
             pos, _, _, logical, size, offset, page, _, _, physical = args
             yield f"Equal ({logical} * {size} + {offset}) {pos}"
             yield f"Equal ({page} * {size} + {offset}) {physical}"
@@ -77,6 +86,14 @@ def _required(calls: list[_Call]) -> Iterator[str]:
             yield f"Equal {actor} {owner}"
             yield f"Equal {refs} ({remaining} + {joined})"
             yield _relation(verified, words)
+        elif name == "round_chain":
+            prior, _, _, last, position, _, tag, _, _, mode, code = args
+            yield f"{last} < {position}"
+            if result != 2**64 - 1:
+                low = 0 if mode == 0 else code if mode == 1 and code else 2**32 - 2
+                yield f"Equal ({tag} * 4294967296 + {low}) {result}"
+                if last:
+                    yield f"{prior} < {result}"
         elif name == "open_round":
             _, _, _, _, row, pool, width, live = args
             yield f"0 < {live}"
@@ -109,6 +126,24 @@ def _required(calls: list[_Call]) -> Iterator[str]:
                 yield f"Equal {previous} ({proposed} + {previous - proposed})"
             else:
                 yield _relation(previous, proposed)
+        elif name == "page_chain":
+            prior, source, block, previous, position, tag, new, _, pending, after, _ = (
+                args
+            )
+            yield f"Equal {source} {block}"
+            yield f"{previous} < {position}"
+            yield f"Equal ({tag} * 4294967296 + {pending}) {prior}"
+            if result != 2**64 - 1:
+                yield f"Equal ({new} * 4294967296 + {after}) {result}"
+        elif name == "ticket_span":
+            prior, phase, action, number, _, position, issued = args[:7]
+            if phase == 1:
+                yield f"Equal ({issued} * 4294967296 + {number}) {prior}"
+            if result != 2**64 - 1:
+                if action == 1:
+                    yield f"Equal ({position} * 4294967296 + {number}) {result}"
+                else:
+                    yield f"Equal {result} 1"
         elif name == "ticket_link":
             _, _, number, original, index, issued = args
             yield _relation(number, original)
@@ -125,6 +160,61 @@ def _required(calls: list[_Call]) -> Iterator[str]:
             action, prior = args
             lo, hi = (prior, result) if action == 1 else (result, prior)
             yield f"Equal ({lo} + 1) {hi}"
+
+
+def _history(calls: list[_Call]) -> Iterator[str]:
+    """Instantiate cumulative invariants from the independently bound stream.
+
+    Keep per-key totals so intervening operations on unrelated keys cannot
+    contribute to a page's balance, request length or draft round distance.
+    """
+    counts: dict[int, tuple[int, int, int]] = {}
+    pinned: dict[int, int] = {}
+    growth: dict[int, tuple[int, int]] = {}
+    rounds: dict[int, tuple[int, int]] = {}
+    retired: dict[int, int] = {}
+    for name, args, value in calls:
+        if name == "page_chain":
+            block, current, tag = args[2], args[5], args[6]
+            pending, after, mode = args[-3:]
+            if mode <= 2 and block not in counts:
+                continue
+            issued, done, stopped = counts.get(block, (0, 0, 0))
+            yield f"Equal ({pending} + {done} + {stopped}) {issued}"
+            if pending:
+                yield f"Equal {pinned[block]} {current}"
+            if value == 2**64 - 1:
+                yield f"({done} + {stopped}) < {issued}"
+                continue
+            if mode <= 2:
+                yield f"Equal ({done} + {stopped}) {issued}"
+                continue
+            if pending:
+                yield f"Equal {pinned[block]} {tag}"
+            else:
+                pinned[block] = tag
+            issued += int(mode == 3)
+            done += int(mode == 4)
+            stopped += int(mode == 5)
+            counts[block] = issued, done, stopped
+            yield f"Equal ({after} + {done} + {stopped}) {issued}"
+        elif name == "prefix_chain":
+            prior, owner, _, _, _, length, _, prefix, end, _, _ = args
+            initial, written = growth.get(owner, (length, 0))
+            yield f"Equal ({initial} + {written}) {length}"
+            if prior < value:
+                written += end - prefix
+                growth[owner] = initial, written
+                yield f"Equal ({initial} + {written}) {end}"
+        elif name == "round_chain" and value != 2**64 - 1:
+            row, tag = args[2], args[6]
+            initial, distance = rounds.get(row, (value, 0))
+            yield f"({initial} + {distance}) < {value} + 1"
+            rounds[row] = initial, distance + 1
+            if row in retired:
+                yield f"{retired[row]} < {tag}"
+            if value % 2**32 == 2**32 - 2:
+                retired[row] = tag
 
 
 def _additional(calls: list[_Call]) -> Iterator[str]:
@@ -173,6 +263,73 @@ def _additional(calls: list[_Call]) -> Iterator[str]:
         elif name == "ticket_fence":
             yield _relation(args[0], 0)
             yield _relation(args[1], 0)
+        elif name == "page_chain":
+            # The inputs used to instantiate the finite-history premises
+            # must agree even when a release precedes an unfinished write.
+            _, _, _, _, _, current, tag, refs, pending, after, mode = args
+            if value == 2**64 - 1:
+                yield f"0 < {pending}"
+                yield f"{mode} < 3"
+                continue
+            if mode <= 2:
+                yield f"Equal {pending} 0"
+                yield f"Equal {after} 0"
+            if mode <= 1:
+                yield f"Equal {refs} 0"
+                if mode == 1:
+                    yield f"Equal ({current} + 1) {tag}"
+            else:
+                yield f"Equal {current} {tag}"
+                yield f"0 < {refs}"
+            if mode > 2:
+                yield f"Equal {refs} 1"
+                if pending:
+                    yield f"0 < {pending}"
+                    yield f"2 < {mode}"
+                if mode == 3:
+                    yield f"Equal ({pending} + 1) {after}"
+                else:
+                    yield f"Equal ({after} + 1) {pending}"
+        elif name == "prefix_chain" and args[0] < value:
+            _, owner, actor, _, _, length, _, prefix, end, changes, hits = args
+            yield f"Equal {owner} {actor}"
+            yield f"Equal {length} {prefix}"
+            yield f"Equal ({length} + {end - prefix}) {end}"
+            yield f"Equal {changes} 0"
+            yield f"Equal {hits} 0"
+        elif name == "round_chain" and value != 2**64 - 1:
+            prior, previous, row, last, _, current, tag, owner, actor, mode, code = args
+            yield f"Equal {previous} {row}"
+            yield f"{code} < 4294967294"
+            if mode == 0:
+                if last:
+                    yield f"Equal ({current} * 4294967296 + 4294967294) {prior}"
+                    yield f"{current} < {tag}"
+                else:
+                    yield f"Equal {prior} 0"
+            else:
+                yield f"Equal {owner} {actor}"
+                yield f"Equal {current} {tag}"
+                low = 0 if mode == 1 else code
+                yield f"Equal ({current} * 4294967296 + {low}) {prior}"
+                if mode == 2:
+                    yield f"0 < {code}"
+        elif name == "ticket_span" and value != 2**64 - 1:
+            receipt, phase, action, ticket, issued, at, origin = args[:7]
+            yield f"Equal {ticket} {issued}"
+            yield f"0 < {origin}"
+            if action == 1:
+                yield f"Equal {phase} 0"
+                yield f"Equal {receipt} 0"
+                yield f"Equal {at} {origin}"
+                yield f"1 < {value}"
+            else:
+                yield f"Equal {phase} 1"
+                yield f"1 < {receipt}"
+                yield f"{origin} < {at}"
+                for k in (7, 9, 11):
+                    yield f"Equal {args[k]} {args[k + 1]}"
+    yield from _history(calls)
 
 
 def bind_claims(calls: list[_Call], goals: list[str]) -> list[str]:

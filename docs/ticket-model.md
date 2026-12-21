@@ -152,6 +152,19 @@ plan in the issued phase. The function returns that plan's index. In the
 step 2 refer to events 2 and 1 respectively. Swapping their ticket IDs
 would produce a different valid history, requiring different evidence.
 
+`ticket_span` combines `ticket_link` and `ticket_step` inside Rattle.
+For each new ID it starts at zero and returns a 64-bit receipt containing
+the **one-based** plan position and the ticket ID. Adding one to the raw
+event index reserves zero for unseen IDs. The terminal callback consumes
+the receipt and returns 1. A second callback cannot consume a spent
+receipt. The maximum 64-bit word denotes a rejected transition.
+
+In parallel, [`page_chain`](ownership-model.md#follow-a-physical-block-across-events)
+tracks the generation and outstanding count on that block. The example's
+page counts progress from 0 to 1 to 2, then back to 1 and 0. Releasing
+after only the cancellation would still leave one write in flight. The
+replay requires the page state to reject that release.
+
 `ticket_step` checks the request, block, generation and terminal state.
 `ticket_count` updates page and pool counters with an out-of-range result
 on underflow or overflow. `ticket_fence` requires zero pending counts for

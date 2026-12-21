@@ -1,6 +1,6 @@
 # Changes
 
-## 2.0.0 (unreleased)
+## 2.0.0
 
 - Export evidence from an original recording with `prove`, then use [check-proof](docs/trace-proofs.md) as a CI gate. It requires a clean recording by default. Use a precise expected diagnosis to test a fault.
 - Check KV reference counts and ownership, speculative paths and commits, and multi-page prefix histories with Rattle. Replay every call in order and compare every recorded prefix write with its logical slot.

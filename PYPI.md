@@ -9,7 +9,7 @@ was reused by the wrong request or held an earlier speculative state.
 ## Check a whole recording
 
 Python 3.10+ is sufficient for evidence reconstruction. The wheel includes
-seven examples and has no required runtime dependencies.
+ten JSONL examples and has no required runtime dependencies.
 
 ```sh
 python -m pip install triton-guard
@@ -21,8 +21,10 @@ triton-guard check-proof proof --against copy.jsonl --model ownership --json
 A successful check requires a clean recording by default. A result with
 `full_check: false` means the formal tools have not both passed. Follow the
 [trace verification guide](https://github.com/tgghzyh/triton-guard/blob/main/docs/trace-proofs.md)
-to build the Rattle library and run the strict gate. The three models cover
-prefix retention, shared-page ownership and speculative state selection.
+to build the Rattle library and run the strict gate. The four history models cover prefix retention,
+shared-page ownership, speculative state selection and pending writes.
+Use [layout checks](https://github.com/tgghzyh/triton-guard/blob/main/docs/layout-contracts.md)
+to compare strided storage decisions with Rattle.
 
 ## Try a late write
 

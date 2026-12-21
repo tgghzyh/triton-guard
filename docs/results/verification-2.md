@@ -1,4 +1,4 @@
-# Verification record for the 2.0 candidate
+# Verification record for Triton Guard 2.0.0
 
 ## What the library guarantees
 

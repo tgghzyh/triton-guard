@@ -95,6 +95,7 @@ class _Issued(NamedTuple):
     block: int
     generation: int
     issued_at: int
+    receipt: int
 
 
 def _project(event: _Record) -> _Record:
@@ -163,10 +164,19 @@ def analyze(events: list[_Record]) -> _Record:
             src = pending.get(block, 0)
             dst = pending.get(event["target"], 0) if op == "detach" else 0
             issue = 1 if src else 2 if dst else 0
+            if issue:
+                page = block if src else event["target"]
+                history.edge(
+                    page,
+                    tag if src else event["target_generation"],
+                    index + 1,
+                    src or dst,
+                    0,
+                    issue == 2 or op == "alloc",
+                )
             proof.calls.append(("ticket_fence", [src, dst], issue))
             proof.goals.extend((_compare(src, 0), _compare(dst, 0)))
             if issue:
-                page = block if src else event["target"]
                 return proof.result(
                     "pending_write" if src else "pending_target",
                     step,
@@ -174,7 +184,7 @@ def analyze(events: list[_Record]) -> _Record:
                 )
         else:
             ticket = event["ticket"]
-            prior = issued.get(ticket, _Issued(0, 0, 0, 0, index))
+            prior = issued.get(ticket, _Issued(0, 0, 0, 0, index, 0))
             # Position in the full file, not the step number or a per-page
             # cursor. Preserve the original plan even after the first close.
             origin = events[prior.issued_at]
@@ -193,6 +203,41 @@ def analyze(events: list[_Record]) -> _Record:
                 else (prior.phase == 1 and prior.issued_at < index)
             )
             link = prior.issued_at if matches else 2**32
+            phase = _step(prior, action, actor, block, tag)
+            receipt = ((index + 1) << 32) + ticket if action == 1 else 1
+            if phase in _ISSUES:
+                receipt = 2**64 - 1
+            proof.calls.append(
+                (
+                    "ticket_span",
+                    [
+                        prior.receipt,
+                        prior.phase,
+                        action,
+                        ticket,
+                        origin["ticket"],
+                        index + 1,
+                        prior.issued_at + 1,
+                        prior.owner,
+                        actor,
+                        prior.block,
+                        block,
+                        prior.generation,
+                        tag,
+                    ],
+                    receipt,
+                )
+            )
+            if prior.phase == 1:
+                proof.goals.append(
+                    f"Equal ({prior.issued_at + 1} * 4294967296 + {ticket}) {prior.receipt}"
+                )
+            if phase == 1:
+                proof.goals.append(
+                    f"Equal ({index + 1} * 4294967296 + {ticket}) {receipt}"
+                )
+            elif phase in (2, 3):
+                proof.goals.append(f"Equal {receipt} 1")
             proof.calls.append(
                 (
                     "ticket_link",
@@ -210,7 +255,6 @@ def analyze(events: list[_Record]) -> _Record:
             proof.goals.extend(
                 (_compare(ticket, origin["ticket"]), _compare(prior.issued_at, index))
             )
-            phase = _step(prior, action, actor, block, tag)
             args = [
                 prior.phase,
                 action,
@@ -240,11 +284,11 @@ def analyze(events: list[_Record]) -> _Record:
             if not _word(link):
                 raise ValueError("successful ticket step lacks an ordered plan")
 
-        failure = history.admit(row, planned=op == "plan")
+        failure = history.admit(row, index + 1, action or 0, pending.get(block, 0))
         if failure is not None:
             return failure
         if action is not None:
-            issued[event["ticket"]] = _Issued(phase, actor, block, tag, link)
+            issued[event["ticket"]] = _Issued(phase, actor, block, tag, link, receipt)
             pending[block] = advance(action, pending.get(block, 0))
             total = advance(action, total)
             proof.goals.append(f"{pending[block]} < {total} + 1")

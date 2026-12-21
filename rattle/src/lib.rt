@@ -1658,3 +1658,390 @@ pub fn ticket_link(
     }
     issued_index as u64
 }
+
+/// 0 first allocation, 1 reuse, 2 an ordinary owner operation,
+/// 3 plan, 4 complete, 5 cancel. Every operation that can change
+/// ownership needs a drained page. An outstanding write pins its epoch.
+#[total]
+pub fn lease_guard(
+    mode: u32, current: u32, tag: u32, refs: u32, pending: u32, after: u32
+) -> bool
+    requires { mode ≤ 5 }
+    ensures {
+        (result ≡ true →
+            (mode ≤ 2 → (pending ≡ 0) × (after ≡ 0)) ×
+            (mode ≤ 1 → refs ≡ 0) ×
+            (mode ≡ 1 → tag ≡ current + 1) ×
+            (1 < mode → (tag ≡ current) × (0 < refs)) ×
+            (2 < mode → refs ≡ 1) ×
+            (mode ≡ 3 → after ≡ pending + 1) ×
+            (3 < mode → after + 1 ≡ pending)) ×
+        (mode ≤ 1 → refs ≡ 0 → pending ≡ 0 → after ≡ 0 →
+            (mode ≡ 0 → result ≡ true) × (tag ≡ current + 1 → result ≡ true)) ×
+        (mode ≡ 2 → 0 < refs → tag ≡ current → pending ≡ 0 → after ≡ 0 → result ≡ true) ×
+        (refs ≡ 1 → tag ≡ current →
+            (mode ≡ 3 → after ≡ pending + 1 → result ≡ true) ×
+            (3 < mode → after + 1 ≡ pending → result ≡ true))
+    }
+{
+    if mode <= 2 {
+        if ticket_fence(pending, after) != 0 {
+            return false;
+        }
+        if mode <= 1 {
+            return owner_stamp(mode, refs, current, tag) == tag as u64;
+        }
+        if refs == 0 {
+            return false;
+        }
+        return tag == current;
+    }
+    if refs != 1 {
+        return false;
+    }
+    if tag != current {
+        return false;
+    }
+    ticket_count(mode - 2, pending) == after as u64
+}
+
+/// Carry the exact (generation, pending) pair from one accepted page
+/// operation to the next. The file positions are one-based, with zero
+/// reserved for an unseen block. The maximum u64 is a rejected edge.
+#[total]
+pub fn page_chain(
+    prior: u64, previous_block: u32, block: u32, previous: u32, position: u32,
+    current: u32, tag: u32, refs: u32, pending: u32, after: u32, mode: u32
+) -> u64
+    requires { mode ≤ 5 }
+    ensures {
+        (result < 18446744073709551615 →
+            (previous_block ≡ block) × (previous < position) ×
+            (prior ≡ current * 4294967296 + pending) ×
+            (result ≡ tag * 4294967296 + after) ×
+            (mode ≡ 0 → (previous ≡ 0) × (prior ≡ 0)) ×
+            (0 < mode → 0 < previous) ×
+            (mode ≤ 2 → (pending ≡ 0) × (after ≡ 0)) ×
+            (mode ≤ 1 → refs ≡ 0) ×
+            (mode ≡ 1 → tag ≡ current + 1) ×
+            (1 < mode → tag ≡ current) ×
+            (0 < pending → (2 < mode) × (tag ≡ current) × (refs ≡ 1)) ×
+            (mode ≡ 3 → after ≡ pending + 1) ×
+            (3 < mode → after + 1 ≡ pending)) ×
+        (previous_block ≡ block → previous < position →
+            prior ≡ current * 4294967296 + pending →
+            (mode ≡ 0 → previous ≡ 0 → prior ≡ 0 → refs ≡ 0 → after ≡ 0 →
+                result ≡ tag * 4294967296 + after) ×
+            (0 < previous → mode ≡ 1 → refs ≡ 0 → tag ≡ current + 1 →
+                pending ≡ 0 → after ≡ 0 → result ≡ tag * 4294967296 + after) ×
+            (0 < previous → mode ≡ 2 → 0 < refs → tag ≡ current →
+                pending ≡ 0 → after ≡ 0 → result ≡ tag * 4294967296 + after) ×
+            (0 < previous → tag ≡ current → refs ≡ 1 →
+                (mode ≡ 3 → after ≡ pending + 1 → result ≡ tag * 4294967296 + after) ×
+                (3 < mode → after + 1 ≡ pending → result ≡ tag * 4294967296 + after)))
+    }
+{
+    if previous_block != block {
+        return 18446744073709551615;
+    }
+    if previous >= position {
+        return 18446744073709551615;
+    }
+    if prior != (current as u64) * 4294967296 + (pending as u64) {
+        return 18446744073709551615;
+    }
+    if mode == 0 {
+        if previous != 0 {
+            return 18446744073709551615;
+        }
+        if prior != 0 {
+            return 18446744073709551615;
+        }
+    } else if previous == 0 {
+        return 18446744073709551615;
+    }
+    if !lease_guard(mode, current, tag, refs, pending, after) {
+        return 18446744073709551615;
+    }
+    (tag as u64) * 4294967296 + (after as u64)
+}
+
+/// Join ticket_link and ticket_step under a carried receipt. Zero
+/// denotes an unseen ID. A plan issues (one-based position, ticket).
+/// Either admitted terminal action spends the receipt and returns 1.
+/// A spent ID cannot be reissued. The maximum u64 rejects the edge.
+#[total]
+pub fn ticket_span(
+    receipt: u64, phase: u32, action: u32, ticket: u32, issued_ticket: u32,
+    position: u32, issued: u32, owner: u32, actor: u32, page: u32,
+    block: u32, issued_tag: u32, tag: u32
+) -> u64
+    requires { (phase ≤ 3) × (0 < action) × (action ≤ 3) }
+    ensures {
+        (result < 18446744073709551615 →
+            (0 < issued) × (issued < 4294967295) × (ticket ≡ issued_ticket) ×
+            (action ≡ 1 →
+                (receipt ≡ 0) × (phase ≡ 0) × (position ≡ issued) ×
+                (result ≡ position * 4294967296 + ticket) × (1 < result)) ×
+            (1 < action →
+                (phase ≡ 1) × (issued < position) ×
+                (receipt ≡ issued * 4294967296 + issued_ticket) ×
+                (owner ≡ actor) × (page ≡ block) × (issued_tag ≡ tag) ×
+                (result ≡ 1))) ×
+        (receipt ≡ 1 → result ≡ 18446744073709551615) ×
+        (0 < issued → issued < 4294967295 → ticket ≡ issued_ticket →
+            (action ≡ 1 → phase ≡ 0 → receipt ≡ 0 → position ≡ issued →
+                result ≡ position * 4294967296 + ticket) ×
+            (1 < action → phase ≡ 1 → issued < position →
+                receipt ≡ issued * 4294967296 + issued_ticket →
+                owner ≡ actor → page ≡ block → issued_tag ≡ tag → result ≡ 1))
+    }
+{
+    if issued == 0 {
+        return 18446744073709551615;
+    }
+    if issued == 4294967295 {
+        return 18446744073709551615;
+    }
+    let origin = ticket_link(phase, action, ticket, issued_ticket, position, issued);
+    if origin >= 4294967296 {
+        return 18446744073709551615;
+    }
+    if ticket_step(phase, action, owner, actor, page, block, issued_tag, tag) != action {
+        return 18446744073709551615;
+    }
+    let stamp = (issued as u64) * 4294967296 + (issued_ticket as u64);
+    if action == 1 {
+        if receipt != 0 {
+            return 18446744073709551615;
+        }
+        return stamp;
+    }
+    if receipt != stamp {
+        return 18446744073709551615;
+    }
+    1
+}
+
+/// Lockstep header for an in-place SUM. The operation ID comes from the
+/// caller's schedule. Rank-local stream and storage IDs may differ.
+#[total]
+pub fn collective(
+    cursor: u32, ordinal: u32, key: u32, planned: u32, words: u32,
+    count: u32, dtype: u32, reference: u32
+) -> u64
+    ensures {
+        (0 < result →
+            (cursor ≡ ordinal) × (key ≡ planned) × (0 < words) ×
+            (words ≡ count) × (dtype ≡ reference) × (result ≡ cursor + 1)) ×
+        (cursor ≡ ordinal → key ≡ planned → 0 < words → words ≡ count →
+            dtype ≡ reference → result ≡ cursor + 1)
+    }
+{
+    if cursor != ordinal {
+        return 0;
+    }
+    if key != planned {
+        return 0;
+    }
+    if words == 0 {
+        return 0;
+    }
+    if words != count {
+        return 0;
+    }
+    if dtype != reference {
+        return 0;
+    }
+    (cursor as u64) + 1
+}
+
+/// The low word is zero for an idle buffer. An enqueue stores its
+/// one-based sequence. Only the matching completion advances the epoch.
+/// A final fence requires idle. The maximum u64 is always a rejection.
+#[total]
+pub fn flight(
+    state: u64, epoch: u32, action: u32, token: u32
+) -> u64
+    requires { (0 < action) × (action ≤ 3) × (0 < token) }
+    ensures {
+        (result < 18446744073709551615 →
+            (epoch < 4294967295) ×
+            (action ≡ 1 → (state ≡ epoch * 4294967296) ×
+                (result ≡ epoch * 4294967296 + token)) ×
+            (action ≡ 2 → (state ≡ epoch * 4294967296 + token) ×
+                (result ≡ (epoch + 1) * 4294967296)) ×
+            (action ≡ 3 → (state ≡ epoch * 4294967296) × (result ≡ state))) ×
+        (epoch < 4294967295 →
+            (action ≡ 1 → state ≡ epoch * 4294967296 →
+                result ≡ epoch * 4294967296 + token) ×
+            (action ≡ 2 → state ≡ epoch * 4294967296 + token →
+                result ≡ (epoch + 1) * 4294967296) ×
+            (action ≡ 3 → state ≡ epoch * 4294967296 → result ≡ state))
+    }
+{
+    if epoch == 4294967295 {
+        return 18446744073709551615;
+    }
+    let idle = (epoch as u64) * 4294967296;
+    let live = idle + (token as u64);
+    if action == 2 {
+        if state != live {
+            return 18446744073709551615;
+        }
+        return idle + 4294967296;
+    }
+    if state != idle {
+        return 18446744073709551615;
+    }
+    if action == 3 {
+        return idle;
+    }
+    live
+}
+
+/// All ranks must report the same nonempty number of enqueues.
+#[total]
+pub fn joined(expected: u32, observed: u32) -> bool
+    ensures {
+        (result ≡ true → (0 < expected) × (expected ≡ observed)) ×
+        (0 < expected → expected ≡ observed → result ≡ true)
+    }
+{
+    if expected == 0 {
+        return false;
+    }
+    expected == observed
+}
+
+/// A request's latest observation carries both its step and full length.
+/// Every pair of u32 values is representable, including the two maxima.
+#[total]
+pub fn prefix_entry(step: u32, length: u32) -> u64
+    ensures { result ≡ step * 4294967296 + length }
+{
+    (step as u64) * 4294967296 + (length as u64)
+}
+
+/// An accepted append strictly advances the word. Rejection leaves the
+/// previous word unchanged, so there is no reserved terminal step or length.
+#[total]
+pub fn prefix_chain(
+    prior: u64, owner: u32, actor: u32, earlier: u32, step: u32,
+    length: u32, covered: u32, prefix: u32, end: u32, changes: u32, hits: u32
+) -> u64
+    ensures {
+        (prior ≤ result) ×
+        (prior < result →
+            (prior ≡ earlier * 4294967296 + length) × (owner ≡ actor) ×
+            (earlier < step) × (length ≡ covered) × (covered ≡ prefix) ×
+            (prefix ≤ end) × (changes ≡ 0) × (hits ≡ 0) ×
+            (result ≡ step * 4294967296 + end)) ×
+        (prior ≡ earlier * 4294967296 + length → owner ≡ actor →
+            earlier < step → length ≡ covered → covered ≡ prefix →
+            prefix ≤ end → changes ≡ 0 → hits ≡ 0 →
+            (prior < result) × (result ≡ step * 4294967296 + end))
+    }
+{
+    if prior != prefix_entry(earlier, length) {
+        return prior;
+    }
+    if owner != actor {
+        return prior;
+    }
+    if length != covered {
+        return prior;
+    }
+    if !prefix_transition(earlier, step, length, prefix, end, changes, hits) {
+        return prior;
+    }
+    prefix_entry(step, end)
+}
+
+/// Per-row history. High word = generation. Low word = 0 waiting for
+/// resolve, the selected node code waiting for copy, or 2^32-2 closed.
+/// Mode 0 opens a round, 1 resolves, 2 consumes that exact selection.
+/// Positions are one-based so zero can represent the first observation.
+#[total]
+pub fn round_chain(
+    prior: u64, previous_row: u32, row: u32, last: u32, position: u32,
+    current: u32, tag: u32, owner: u32, actor: u32, mode: u32, code: u32
+) -> u64
+    requires { mode ≤ 2 }
+    ensures {
+        (result < 18446744073709551615 →
+            (previous_row ≡ row) × (last < position) × (code < 4294967294) ×
+            (mode ≡ 0 → (result ≡ tag * 4294967296) ×
+                (last ≡ 0 → prior ≡ 0) ×
+                (0 < last → (prior ≡ current * 4294967296 + 4294967294) ×
+                    (current < tag))) ×
+            (0 < mode → (0 < last) × (tag ≡ current) × (owner ≡ actor)) ×
+            (mode ≡ 1 → (prior ≡ current * 4294967296) ×
+                (code ≡ 0 → result ≡ tag * 4294967296 + 4294967294) ×
+                (0 < code → result ≡ tag * 4294967296 + code)) ×
+            (mode ≡ 2 → (0 < code) ×
+                (prior ≡ current * 4294967296 + code) ×
+                (result ≡ tag * 4294967296 + 4294967294))) ×
+        (previous_row ≡ row → last < position → code < 4294967294 →
+            (mode ≡ 0 → last ≡ 0 → prior ≡ 0 → result ≡ tag * 4294967296) ×
+            (mode ≡ 0 → 0 < last → current < tag →
+                prior ≡ current * 4294967296 + 4294967294 → result ≡ tag * 4294967296) ×
+            (0 < last → owner ≡ actor → current ≡ tag →
+                (mode ≡ 1 → prior ≡ current * 4294967296 →
+                    (code ≡ 0 → result ≡ tag * 4294967296 + 4294967294) ×
+                    (0 < code → result ≡ tag * 4294967296 + code)) ×
+                (mode ≡ 2 → 0 < code → prior ≡ current * 4294967296 + code →
+                    result ≡ tag * 4294967296 + 4294967294)))
+    }
+{
+    if previous_row != row {
+        return 18446744073709551615;
+    }
+    if last >= position {
+        return 18446744073709551615;
+    }
+    if code >= 4294967294 {
+        return 18446744073709551615;
+    }
+    let base = (current as u64) * 4294967296;
+    if mode == 0 {
+        if last == 0 {
+            if prior != 0 {
+                return 18446744073709551615;
+            }
+        } else {
+            if prior != base + 4294967294 {
+                return 18446744073709551615;
+            }
+            if !strictly_newer(current, tag) {
+                return 18446744073709551615;
+            }
+        }
+        return (tag as u64) * 4294967296;
+    }
+    if last == 0 {
+        return 18446744073709551615;
+    }
+    if tag != current {
+        return 18446744073709551615;
+    }
+    if owner != actor {
+        return 18446744073709551615;
+    }
+    if mode == 1 {
+        if prior != base {
+            return 18446744073709551615;
+        }
+        if code == 0 {
+            return base + 4294967294;
+        }
+        return base + (code as u64);
+    }
+    if code == 0 {
+        return 18446744073709551615;
+    }
+    if prior != base + (code as u64) {
+        return 18446744073709551615;
+    }
+    base + 4294967294
+}

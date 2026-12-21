@@ -44,12 +44,8 @@ def export(trace, out, *, expected, antt=None, rattle=None):
     return checked.as_dict()
 
 
-def replay(torch, update, *, device="cpu", out=None, antt=None, rattle=None):
-    state = torch.zeros((1, 1, 4, 4), device=device)
-    cache = state.new_full((2, 8, 1, 4, 4), -1)
-    state_ids = torch.tensor([0], dtype=torch.int32, device=device)
-    cache_ids = torch.tensor([1], dtype=torch.int32, device=device)
-    parents = torch.tensor([[-1, 0, 0, 2]], device=device)
+def make_run(torch, update, state, state_ids):
+    """Build one Mamba fixture shared by manual and automated recording."""
     bias = state.new_zeros((1, 4))
 
     def run(values, **kwargs):
@@ -75,6 +71,17 @@ def replay(torch, update, *, device="cpu", out=None, antt=None, rattle=None):
             **kwargs,
         )
         return out
+
+    return run
+
+
+def replay(torch, update, *, device="cpu", out=None, antt=None, rattle=None):
+    state = torch.zeros((1, 1, 4, 4), device=device)
+    cache = state.new_full((2, 8, 1, 4, 4), -1)
+    state_ids = torch.tensor([0], dtype=torch.int32, device=device)
+    cache_ids = torch.tensor([1], dtype=torch.int32, device=device)
+    parents = torch.tensor([[-1, 0, 0, 2]], device=device)
+    run = make_run(torch, update, state, state_ids)
 
     events = []
     saved = []

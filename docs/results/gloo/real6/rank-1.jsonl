@@ -1,0 +1,7 @@
+{"schema":"all_reduce_sum/v1","rank":1,"world_size":6,"group":0}
+{"op":"enqueue","seq":0,"key":77,"words":64,"dtype":"float32","buffer":0,"epoch":0}
+{"op":"enqueue","seq":1,"key":78,"words":64,"dtype":"float32","buffer":1,"epoch":0}
+{"op":"complete","seq":1,"buffer":1,"epoch":0}
+{"op":"complete","seq":0,"buffer":0,"epoch":0}
+{"op":"enqueue","seq":2,"key":79,"words":64,"dtype":"float32","buffer":0,"epoch":1}
+{"op":"complete","seq":2,"buffer":0,"epoch":1}

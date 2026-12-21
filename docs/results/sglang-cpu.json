@@ -1,0 +1,56 @@
+{
+  "device": "cpu",
+  "interpreter": true,
+  "versions": {
+    "python": "3.12.3",
+    "torch": "2.9.1+cpu",
+    "triton": "3.8.0",
+    "cuda": null
+  },
+  "revision": "c0bdbb306b2c60557e2516b0d419eb293544a494",
+  "fused_scatter": false,
+  "runs": {
+    "7": {
+      "next_output": 20.0,
+      "proof": {
+        "model": "speculation",
+        "kind": "stale_source",
+        "step": 5,
+        "detail": "STALE_SOURCE  step 5 request r0 row 1 generation 8 slot 10 node 2  expected 8, got 7",
+        "recording_sha256": "1dc8ce32d31b6987fb66a373e53b38760a8fffb4926fdc392dd21747249291f1",
+        "events": 5,
+        "decisions": 50,
+        "claims": 56,
+        "coverage_sha256": "c15ecb4dd07951bbfce52dbc2adf90a91782dc8f11b29ef6ec947db8edcff3f1",
+        "expected": "stale_source",
+        "binding": "matched",
+        "antt": "passed",
+        "rattle": "passed",
+        "error": "",
+        "full_check": true,
+        "ok": true
+      }
+    },
+    "8": {
+      "next_output": 52.0,
+      "proof": {
+        "model": "speculation",
+        "kind": "ok",
+        "step": null,
+        "detail": "OK  speculative copies match accepted paths and generations",
+        "recording_sha256": "536c7c8a014e3655c6ddc86b61a7dd3f91fba4a0475d183037e2e8bfa3f973b6",
+        "events": 5,
+        "decisions": 52,
+        "claims": 58,
+        "coverage_sha256": "c15ecb4dd07951bbfce52dbc2adf90a91782dc8f11b29ef6ec947db8edcff3f1",
+        "expected": "ok",
+        "binding": "matched",
+        "antt": "passed",
+        "rattle": "passed",
+        "error": "",
+        "full_check": true,
+        "ok": true
+      }
+    }
+  }
+}

@@ -11,6 +11,7 @@ _Record = dict[str, Any]
 _LIMIT = 65_536
 _PADDING = 1 << 32
 _REJECT = (1 << 64) - 1
+_CLOSED = (1 << 32) - 2
 _COPY_ISSUES = (
     None,
     "wrong_row",
@@ -73,6 +74,52 @@ class _Round:
 class _Proof:
     calls: list[tuple[str, list[int], int | bool]] = field(default_factory=list)
     goals: list[str] = field(default_factory=list)
+    words: dict[int, tuple[int, int]] = field(default_factory=dict)
+
+    def chain(
+        self,
+        active: _Round | None,
+        event: _Record,
+        actor: int,
+        position: int,
+        accepted: bool,
+    ) -> None:
+        """Carry the last admitted generation and selection on this row."""
+        row, tag = event["row"], event["generation"]
+        last, prior = self.words.get(row, (0, 0))
+        mode = {"verify": 0, "resolve": 1, "copy": 2}[event["op"]]
+        current = active.generation if active else 0
+        owner = active.owner if active else 0
+        code = active.code if active and mode else 0
+        low = 0 if not mode else code if mode == 1 and code else _CLOSED
+        result = (tag << 32) + low if accepted else _REJECT
+        if accepted and last and result <= prior:
+            raise ValueError("non-increasing speculative row state")
+        self.calls.append(
+            (
+                "round_chain",
+                [
+                    prior,
+                    row,
+                    row,
+                    last,
+                    position,
+                    current,
+                    tag,
+                    owner,
+                    actor,
+                    mode,
+                    code,
+                ],
+                result,
+            )
+        )
+        self.goals.append(f"{last} < {position}")
+        if accepted:
+            self.goals.append(f"Equal ({tag} * 4294967296 + {low}) {result}")
+            if last:
+                self.goals.append(f"{prior} < {result}")
+            self.words[row] = position, result
 
     def budget(self, calls: int = 0, goals: int = 0) -> None:
         if len(self.calls) + calls > _LIMIT or len(self.goals) + goals > _LIMIT:
@@ -422,6 +469,7 @@ def analyze(events: list[_Record]) -> _Record:
         active = rows.get(row)
         if event["op"] == "verify":
             base = proof.open(active, event, pool, index, actor)
+            proof.chain(active, event, actor, index + 1, base is not None)
             if base is None:
                 kind = "stale_generation"
                 break
@@ -430,9 +478,19 @@ def analyze(events: list[_Record]) -> _Record:
         else:
             if active is None:
                 raise ValueError("event has no matching verify round")
+            blocked = (
+                tag != active.generation
+                or actor != active.owner
+                or active.phase != int(event["op"] == "copy")
+            )
+            if blocked:
+                proof.chain(active, event, actor, index + 1, False)
             kind = proof.observe(active, actor, index, event)
             if kind:
                 break
+            if blocked:
+                raise ValueError("unexpected speculative phase advance")
+            proof.chain(active, event, actor, index + 1, True)
     if kind is None:
         for row, active in rows.items():
             issue = proof.round_issue(active, row, active.owner, active.generation, 2)

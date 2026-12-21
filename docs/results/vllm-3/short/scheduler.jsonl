@@ -1,0 +1,8 @@
+{"step":0,"requests":["r0","r1","r2","r3"],"prefix_lengths":[0,0,0,0],"lengths":[8,9,12,16],"block_size":64,"num_blocks":9}
+{"step":1,"requests":["r0","r2","r3","r1"],"prefix_lengths":[8,12,16,9],"lengths":[9,13,17,10],"block_size":64,"num_blocks":9}
+{"step":2,"requests":["r0","r2","r3","r1"],"prefix_lengths":[9,13,17,10],"lengths":[10,14,18,11],"block_size":64,"num_blocks":9}
+{"step":3,"requests":["r0","r2","r3","r1"],"prefix_lengths":[10,14,18,11],"lengths":[11,15,19,12],"block_size":64,"num_blocks":9}
+{"step":4,"requests":["r0","r2","r3","r1"],"prefix_lengths":[11,15,19,12],"lengths":[12,16,20,13],"block_size":64,"num_blocks":9}
+{"step":5,"requests":["r0","r2","r3","r1"],"prefix_lengths":[12,16,20,13],"lengths":[13,17,21,14],"block_size":64,"num_blocks":9}
+{"step":6,"requests":["r0","r2","r3","r1"],"prefix_lengths":[13,17,21,14],"lengths":[14,18,22,15],"block_size":64,"num_blocks":9}
+{"step":7,"requests":["r0","r2","r3","r1"],"prefix_lengths":[14,18,22,15],"lengths":[15,19,23,16],"block_size":64,"num_blocks":9}

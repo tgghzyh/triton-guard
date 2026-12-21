@@ -164,10 +164,15 @@ class TraceSuiteTests(unittest.TestCase):
         with (
             redirect_stderr(StringIO()) as err,
             self.assertRaises(SystemExit) as raised,
+            patch(
+                "triton_guard.verification.verified_tools",
+                side_effect=ValueError("missing"),
+            ),
         ):
             main([*command, "--require-formal"])
         self.assertEqual(raised.exception.code, 2)
-        self.assertIn("--antt", err.getvalue())
+        for hint in ("--require-formal", "tools install", "--antt", "--rattle"):
+            self.assertIn(hint, err.getvalue())
 
     def test_strict_requires_each_implementation(self):
         prove_trace(self.recording, self.out, model="prefix")

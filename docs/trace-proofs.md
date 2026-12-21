@@ -1,5 +1,13 @@
 # Verify a trace in CI
 
+For a strict one-step check with the [installed pair](tools.md), run
+`triton-guard verify-trace input.jsonl --model prefix --out proof --json`.
+The same arguments accept `--coverage scheduler.jsonl --require-coverage`.
+Omit `--out` to leave no proof directory. In Python, call
+`verify_trace(path, model="prefix")` and require both `result.ok` and
+`result.full_check`. Use [collectives](collective-capture.md) when comparing
+rank recordings from a process group.
+
 Start with one question about a particular pool of cache storage. The
 model determines what your recorder must observe and which guarantees
 you can ask for. Use Python 3.10+ and install this checkout with
@@ -169,9 +177,9 @@ a recording's origin.
 
 The verifier reconstructs each required file in a new temporary directory
 from the original trace. It compares the submitted bytes and invokes
-trusted tools only on the reconstruction. Manifest schema 2 retains each
+trusted tools only on the reconstruction. Manifest schema 3 retains each
 call occurrence. The ordered `claim_order` indices refer to the shared
-AnTT facts in order of first appearance. Re-export earlier development
+AnTT facts in order of first appearance. Re-export all older history
 certificates from the original recording. Limits are 16 MiB per file,
 65,536 raw and 8,192 distinct calls or claims, and 128 claims per AnTT
 project. Split larger recordings only at complete boundaries that retain
@@ -179,4 +187,4 @@ every prerequisite. Never omit an intervening event to fit a limit.
 
 The older [failure certificate](proofs.md) uses a reduced reproducer and
 `verify-proof`. Use that format when the goal is to share a small failing
-test. Both interfaces are available in 2.0.
+test. Both interfaces remain available in 3.0.

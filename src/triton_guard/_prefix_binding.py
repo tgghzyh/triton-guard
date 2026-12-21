@@ -106,6 +106,7 @@ def bind(
         _batch(event, take)
     ids: dict[str, int] = {}
     previous: dict[str, tuple[int, int, list[int]]] = {}
+    packed: dict[int, int] = {}
     writes: dict[int, list[_Write]] = {}
     for event in events:
         step, size = event["step"], event["block_size"]
@@ -115,6 +116,9 @@ def bind(
             prior = previous.get(name)
             previous[name] = (step, length, table)
             if prior is None:
+                word = take("prefix_entry", step, length)
+                _require(type(word) is int and divmod(word, 2**32) == (step, length))
+                packed[owner] = word
                 continue
             old_step, old_length, pages = prior
             covered = changes = hits = 0
@@ -172,6 +176,23 @@ def bind(
             _require(covered == old_length)
             _require(bool(hits) == (earliest[0] < step))
             prefix = event["prefix_lengths"][row]
+            prior_word = packed[owner]
+            _require(divmod(prior_word, 2**32) == (old_step, old_length))
+            next_word = take(
+                "prefix_chain",
+                prior_word,
+                owner,
+                owner,
+                old_step,
+                step,
+                old_length,
+                covered,
+                prefix,
+                length,
+                changes,
+                hits,
+            )
+            _require(type(next_word) is int)
             diagnosis = take("diagnosis", old_length, prefix, changes, hits)
             if prefix != covered:
                 _require(diagnosis == 1)
@@ -191,8 +212,13 @@ def bind(
             )
             _require(valid is (diagnosis == 0))
             if not valid:
+                _require(next_word == prior_word)
                 kind = {1: "prefix_length", 2: "page_changed", 3: "prefix_overwrite"}
                 return kind[diagnosis], int(step)
+            _require(
+                next_word > prior_word and divmod(next_word, 2**32) == (step, length)
+            )
+            packed[owner] = next_word
         # No write in this batch belongs to an intervening step.
         _record(event, ids, writes)
     return "ok", None

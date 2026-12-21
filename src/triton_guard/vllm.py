@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
+from functools import wraps
 from pathlib import Path
 from typing import Any
 
@@ -180,20 +181,42 @@ def capture_vllm(
     if getattr(original, "_triton_guard_active", False) is True:
         raise ValueError("this runner already has a capture context")
     local = "prepare_attn" in vars(runner)
+    failed = False
+    busy = False
 
-    def prepare_attn(input_batch: Any) -> Any:
+    def observe(input_batch: Any) -> Any:
         nonlocal step
         prepared = original(input_batch)
         capture_vllm_batch(runner, input_batch, prepared, step=step, emit=emit)
         step += 1
         return prepared
 
+    @wraps(original)
+    def prepare_attn(*args: Any, **kwargs: Any) -> Any:
+        nonlocal failed, busy
+        if failed or busy:
+            failed = True
+            raise RuntimeError("overlapping or previously failed vLLM capture")
+        busy = True
+        try:
+            result = observe(*args, **kwargs)
+            if failed:
+                raise RuntimeError("nested vLLM attention capture failed")
+            return result
+        except BaseException:
+            failed = True
+            raise
+        finally:
+            busy = False
+
     prepare_attn._triton_guard_active = True  # type: ignore[attr-defined]
     runner.prepare_attn = prepare_attn
     try:
         yield
+        if failed or getattr(runner, "prepare_attn", None) is not prepare_attn:
+            raise RuntimeError("incomplete vLLM attention capture")
     finally:
-        if runner.prepare_attn is prepare_attn:
+        if getattr(runner, "prepare_attn", None) is prepare_attn:
             if local:
                 runner.prepare_attn = original
             else:

@@ -1,14 +1,48 @@
 # Triton Guard
 
-**用 [Rattle](rattle/README.md) 形式化验证 AI 推理中的缓存正确性。** 两个请求可以共用 KV 页，直到其中一个请求要写入自己的新页。即使页表完全正确，复制时少拷一个元素，后续推理也可能读到错误数据。Triton Guard 从记录提取状态变化，用 AnTT 检查数学命题，再用经过契约验证的 Rattle 函数复核判定。
+**Triton Guard — 基于 Rattle 的 AI 推理正确性形式化验证工具。**
 
-[English](README.md) · [快速上手](#快速上手) · [形式化验证](docs/trace-proofs.md) · [项目架构](docs/architecture.md) · [实验数据](docs/evidence.md) · [持续集成](docs/ci.md) · [版本记录](CHANGELOG.md)
+写入的槽位即使没有越界，也可能已经属于另一个请求。Triton Guard 检查从分配到释放的状态变化，也能发现投机解码读到旧状态、写入重复完成、不同 rank 的集合通信顺序不一致等问题。保存原始记录后，开发者可以在 CPU 上复查修复结果。
 
-[验证记录](docs/results/verification-2.md) · **62 个 Rattle 函数契约** · **12 张 GPU 的历史写入记录** · **20 份 vLLM 推理记录复核**
+[English](README.md) · [快速上手](#快速上手) · [框架接入](docs/framework-capture.md) · [Rattle 契约](rattle/README.md) · [项目架构](docs/architecture.md) · [验证记录](docs/results/verification-3.md) · [版本记录](CHANGELOG.md)
+
+[复查 vLLM 真实跨页记录](docs/results/verification-3.md#check-the-worker-against-the-scheduler) · [检查 2、4 或 6 个 rank](docs/collective-capture.md) · [生成旧状态复制反例](docs/counterexamples.md)
 
 ## 快速上手
 
-在仓库根目录使用 Python 3.10 或更新版本的虚拟环境，先验证一次正常复制。以下命令需要 2.0 源码，无需 GPU 或推理框架。
+使用 Python 3.10 或更高版本的虚拟环境。[Linux x86-64、支持 AVX2 的机器](docs/tools.md)可以使用两个预编译工具，无需 GPU。隔离环境可用[离线安装包](docs/tools.md#offline-setup)。能连接 PyPI 和 GitHub 时可运行以下命令。
+
+```sh
+python -m pip install triton-guard==3.0.0 && triton-guard tools install
+triton-guard sample tickets --out writes.jsonl
+triton-guard verify-trace writes.jsonl --model tickets --json
+```
+
+预期看到 `kind: ok`、`full_check: true` 和 `ok: true`。它们分别表示记录正常、两个验证器都通过、结果符合预期。缺少工具时 `verify-trace` 会停止。需要保留证据时，加上 `--out proof-dir`。
+
+### 自动寻找反例
+
+```sh
+triton-guard counterexample writes.jsonl --model tickets --out fault --require-formal
+triton-guard counterexample writes.jsonl --model tickets --check fault --require-formal
+```
+
+通过[离线报告](docs/counterexamples.md)查看变更字段和最早出错的步骤。搜索有预算限制，每次只改一个值。生成的故障用于检验检查器，判断真实框架是否有问题还需要实际采集。
+
+### 接入推理框架
+
+| 环境 | 用法 | 检查内容 |
+| --- | --- | --- |
+| [vLLM](docs/framework-capture.md) | 用 `capture_vllm_history` 包住单卡、进程内 eager 生成 | 调度计划、实际槽位和跨批次缓存前缀 |
+| [SGLang](docs/framework-capture.md) | 用 `capture_sglang` 包住支持的状态更新并接入验证、选择和复制回调 | 接受路径、源状态代次和复制来源 |
+| [PyTorch 分布式](docs/collective-capture.md) | 每个 rank 用 `AllReduceCapture` 记录，再用 `collectives --world-size N --require-formal` 检查 | 各 rank 的原地 SUM 操作顺序和异步完成前的缓冲区复用 |
+| [持续集成](docs/formal-ci.md) | 强制启用两个验证器，有独立计划时同时要求[覆盖检查](docs/trace-proofs.md#check-an-independent-schedule) | 结果与预期不同、计划缺失或核验不一致时失败 |
+
+**验证范围**覆盖 71 个 Rattle 函数契约、AnTT 归纳命题以及根据记录生成的算术事实。每次回放都依赖可信的采集过程和工具链。它不保证模型答案正确，也不证明底层 GPU 内存顺序或任意内核实现。
+
+### 仅用 Python 重建证据
+
+在仓库根目录执行以下命令，只需 Python，无需额外依赖或 GPU。
 
 ```sh
 python -m pip install .

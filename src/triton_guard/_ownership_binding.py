@@ -32,7 +32,10 @@ class _Next(NamedTuple):
 
 def _reader(
     take: Callable[..., int | bool],
-) -> Callable[[dict[str, Any], bool], str]:
+) -> tuple[
+    Callable[[dict[str, Any], int, int, int], str],
+    Callable[[int, int, int, int, bool], None],
+]:
     """Audit a validated recording independently of the certificate extractor.
 
     Each block stores the last generation, count and read-only flag returned
@@ -43,6 +46,50 @@ def _reader(
     members: dict[tuple[int, int], int] = {}
     aliases: dict[str, int] = {}
     snapshots: dict[int, list[int]] = {}
+    positions: dict[int, int] = {}
+    carried: dict[int, int] = {}
+
+    def edge(
+        block: int, tag: int, position: int, action: int, pending: int, allocation: bool
+    ) -> int:
+        current, refs, _ = pages.get(block, (0, 0, 0))
+        previous = positions.get(block, 0)
+        mode = (1 if previous else 0) if allocation else (2, 3, 4, 5)[action]
+        after = (0, pending + 1, pending - 1, pending - 1)[action]
+        word = carried.get(block, 0)
+        if divmod(word, 2**32) != (current, pending) or previous >= position:
+            raise ValueError("previous page state disagrees with the recording")
+        result = take(
+            "page_chain",
+            word,
+            block,
+            block,
+            previous,
+            position,
+            current,
+            tag,
+            refs,
+            pending,
+            after,
+            mode,
+        )
+        blocked = not action and bool(pending)
+        if (
+            type(result) is not int
+            or (blocked and result != 2**64 - 1)
+            or (not blocked and divmod(result, 2**32) != (tag, after))
+        ):
+            raise ValueError("inconsistent page chain result")
+        return result
+
+    def blocked(
+        block: int, tag: int, position: int, pending: int, allocation: bool
+    ) -> None:
+        if (
+            not pending
+            or edge(block, tag, position, 0, pending, allocation) != 2**64 - 1
+        ):
+            raise ValueError("a pending page must reject early reuse")
 
     def stage(action: int, block: int, tag: int, actor: int) -> _Next | str:
         current, refs, frozen = pages.get(block, (0, 0, 0))
@@ -142,7 +189,7 @@ def _reader(
             raise ValueError("inconsistent atomic detach decision")
         return _COPY_ISSUES[issue]
 
-    def admit(event: dict[str, Any], planned: bool) -> str:
+    def admit(event: dict[str, Any], position: int, action: int, pending: int) -> str:
         op = event["op"]
         if op not in _ACTIONS:
             raise ValueError("incomplete ownership history")
@@ -151,9 +198,13 @@ def _reader(
         src = stage(_ACTIONS[op], source, event["generation"], actor)
         if isinstance(src, str):
             return src
-        if op == "alloc" or (op == "write" and not planned):
+        if op == "alloc" or (op == "write" and action != 1):
             snapshots.pop(source, None)
         if op != "detach":
+            carried[source] = edge(
+                source, src.generation, position, action, pending, op == "alloc"
+            )
+            positions[source] = position
             publish(src)
             return "ok"
 
@@ -163,24 +214,28 @@ def _reader(
         dst = stage(0, target, event["target_generation"], actor)
         if isinstance(dst, str):
             return dst
+        first = edge(source, src.generation, position, 0, 0, False)
+        second = edge(target, dst.generation, position, 0, 0, True)
         kind = copy(event, src, dst)
         if kind != "ok":
             return kind
         publish(src)
         publish(dst)
+        carried[source], carried[target] = first, second
+        positions[source] = positions[target] = position
         snapshots[source] = event["retained"]
         snapshots[target] = event["copied"]
         return "ok"
 
-    return admit
+    return admit, blocked
 
 
 def bind(
     events: list[dict[str, Any]], take: Callable[..., int | bool]
 ) -> tuple[str, int | None]:
-    admit = _reader(take)
-    for event in events:
-        kind = admit(event, False)
+    admit, _ = _reader(take)
+    for position, event in enumerate(events, 1):
+        kind = admit(event, position, 0, 0)
         if kind != "ok":
             return kind, int(event["step"])
     return "ok", None

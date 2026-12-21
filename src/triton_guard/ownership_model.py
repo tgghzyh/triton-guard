@@ -297,8 +297,65 @@ class _History:
     aliases: dict[str, int] = field(default_factory=dict)
     snapshots: dict[int, list[int]] = field(default_factory=dict)
     evidence: _Evidence = field(default_factory=_Evidence)
+    edges: dict[int, tuple[int, int, int]] = field(default_factory=dict)
 
-    def admit(self, e: _Record, *, planned: bool = False) -> _Record | None:
+    def edge(
+        self,
+        block: int,
+        tag: int,
+        position: int,
+        pending: int,
+        action: int,
+        allocate: bool,
+    ) -> tuple[int, int, int]:
+        """Stage a page transition. Only an admitted event may publish it."""
+        old = self.states.get(block)
+        previous_block, previous, prior = self.edges.get(block, (block, 0, 0))
+        current, refs = (old.generation, old.refs) if old is not None else (0, 0)
+        mode = int(old is not None) if allocate else action + 2
+        after = pending + (1 if action == 1 else -1 if action else 0)
+        blocked = action == 0 and pending != 0
+        if blocked:
+            after = 0
+        if (
+            not _word(after)
+            or previous >= position
+            or previous_block != block
+            or prior != (current << 32) + pending
+            or bool(previous) != bool(old)
+        ):
+            raise ValueError("page chain disagrees with the previous event")
+        next_state = 2**64 - 1 if blocked else (tag << 32) + after
+        args = [
+            prior,
+            previous_block,
+            block,
+            previous,
+            position,
+            current,
+            tag,
+            refs,
+            pending,
+            after,
+            mode,
+        ]
+        self.evidence.calls.append(("page_chain", args, next_state))
+        self.evidence.goals.extend(
+            (
+                f"Equal {previous_block} {block}",
+                f"{previous} < {position}",
+                f"Equal ({current} * 4294967296 + {pending}) {prior}",
+            )
+        )
+        if not blocked:
+            self.evidence.goals.append(
+                f"Equal ({tag} * 4294967296 + {after}) {next_state}"
+            )
+        return block, position, next_state
+
+    def admit(
+        self, e: _Record, position: int, action: int = 0, pending: int = 0
+    ) -> _Record | None:
         evidence, states = self.evidence, self.states
         evidence._bound()
         op, step = e["op"], e["step"]
@@ -326,15 +383,23 @@ class _History:
             raise ValueError("ownership decision disagrees with the lifetime checker")
         if failure is not None:
             return evidence.result(failure.kind, step, str(failure))
+        staged = [
+            self.edge(block, e["generation"], position, pending, action, op == "alloc")
+        ]
         if source is not None and dest is not None:
+            staged.append(
+                self.edge(dest.block, e["target_generation"], position, 0, 0, True)
+            )
             mismatch = evidence.detach(e, self.snapshots, source, dest)
             if mismatch is not None:
                 return mismatch
-        elif op == "alloc" or (op == "write" and not planned):
+        elif op == "alloc" or (op == "write" and action != 1):
             self.snapshots.pop(block, None)
         for update in (source, dest):
             if update is not None:
                 update.commit(states, self.pages[update.block], request)
+        for edge in staged:
+            self.edges[edge[0]] = edge
         return None
 
 
@@ -342,8 +407,8 @@ def analyze(events: list[_Record]) -> _Record:
     """Replay ownership metadata and check all supplied copy observations."""
     _check_events(events)
     history = _History()
-    for e in events:
-        failure = history.admit(e)
+    for position, e in enumerate(events, 1):
+        failure = history.admit(e, position)
         if failure is not None:
             return failure
 

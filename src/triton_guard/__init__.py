@@ -1,6 +1,9 @@
 """Inspect inference cache traces and check kernel addressing contracts."""
 
+from .capture import capture_sglang, capture_vllm_history
+from .collectives import check_collectives
 from .continuity import ContinuityCheck, check_continuity
+from .distributed_capture import AllReduceCapture
 from .inspection import Inspection, inspect_trace
 from .launch import GuardedKernel, LaunchError
 from .layout import LayoutCheck, check_layout, check_tensor
@@ -16,13 +19,15 @@ from .run import RunCheck, audit_run
 from .speculative import SpeculativeCheck, check_speculative
 from .ticket_model import TicketTrace
 from .trace import TraceCheck, TraceWriter, read_events, replay
+from .verification import verify_trace
 from .verify import BundleCheck, verify_bundle
 from .vllm import capture_vllm, capture_vllm_batch, capture_vllm_llm
 from .writes import WriteCheck, check_writes
 
-__version__ = "2.0.0"
+__version__ = "3.0.0"
 
 __all__ = [
+    "AllReduceCapture",
     "BundleCheck",
     "ContinuityCheck",
     "GuardedKernel",
@@ -45,9 +50,12 @@ __all__ = [
     "TraceWriter",
     "WriteCheck",
     "audit_run",
+    "capture_sglang",
     "capture_vllm",
+    "capture_vllm_history",
     "capture_vllm_batch",
     "capture_vllm_llm",
+    "check_collectives",
     "check_continuity",
     "check_layout",
     "check_lifetime",
@@ -68,4 +76,5 @@ __all__ = [
     "verify_bundle",
     "verify_layout",
     "verify_proof",
+    "verify_trace",
 ]

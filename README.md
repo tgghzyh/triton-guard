@@ -1,19 +1,66 @@
 # Triton Guard
 
-**Verify AI inference cache invariants with [Rattle](rattle/README.md).**
-Two requests can share a KV page until one needs to write. If a copy
-drops even one word, the page table can still look correct. Triton Guard
-checks recorded transitions, generates AnTT proof obligations and replays
-the decisions with Rattle functions whose contracts are checked separately.
+**Triton Guard — A Rattle-based formal verification toolkit for AI inference correctness.**
 
-[中文](README.zh-CN.md) · [Quick start](#quick-start) · [Formal checks](docs/trace-proofs.md) · [Architecture](docs/architecture.md) · [Experiments](docs/evidence.md) · [CI](docs/ci.md) · [Changes](CHANGELOG.md)
+A request can write to a valid slot and still corrupt another request’s KV
+cache. Triton Guard checks how a slot changes hands. It can also catch a
+stale speculative state, a second completion, or a rank issuing the wrong
+collective. Keep the original recording and check a fix on a CPU.
 
-[Verification record](docs/results/verification-2.md) · **62 Rattle contracts** · **Archived writes from 12 GPUs** · **20 vLLM generation traces replayed**
+[中文](README.zh-CN.md) · [Quick start](#quick-start) · [Frameworks](docs/framework-capture.md) · [Rattle contracts](rattle/README.md) · [Architecture](docs/architecture.md) · [Verification record](docs/results/verification-3.md) · [Changes](CHANGELOG.md)
+
+[Replay a real vLLM page boundary](docs/results/verification-3.md#check-the-worker-against-the-scheduler)
+· [Compare 2, 4 or 6 ranks](docs/collective-capture.md)
+· [Generate a stale copy](docs/counterexamples.md)
 
 ## Quick start
 
-Use Python 3.10+ in a virtual environment at the root of this checkout.
-The 2.0 commands below work without a GPU or a framework installation.
+Use Python 3.10+ in a virtual environment. A [Linux x86-64 machine with AVX2](docs/tools.md)
+can run both precompiled tools without a GPU. Use the [offline installer](docs/tools.md#offline-setup)
+for an isolated machine. With access to PyPI and GitHub, run the following commands.
+
+```sh
+python -m pip install triton-guard==3.0.0 && triton-guard tools install
+triton-guard sample tickets --out writes.jsonl
+triton-guard verify-trace writes.jsonl --model tickets --json
+```
+
+Look for `"kind": "ok"`, `"full_check": true` and `"ok": true`. The first
+describes the observed history. The second requires both tools. The last
+compares the finding with the expected outcome. Missing tools stop
+`verify-trace`. Use `--out proof-dir` to keep the obligations for review.
+
+### Find a counterexample
+
+```sh
+triton-guard counterexample writes.jsonl --model tickets --out fault --require-formal
+triton-guard counterexample writes.jsonl --model tickets --check fault --require-formal
+```
+
+Inspect the [offline report](docs/counterexamples.md) to see the changed
+field and the first failing step. This is a bounded search for one change.
+A generated fault shows what the verifier would catch. A live regression
+needs its own recording.
+
+### Connect to a workload
+
+| Starting point | How to use it | What is checked |
+| --- | --- | --- |
+| [vLLM](docs/framework-capture.md#vllm-v1-in-process-generation) | Wrap eager, single-worker generation with `capture_vllm_history` | Scheduler plan, observed slots, retained prefix across appends |
+| [SGLang](docs/framework-capture.md) | Use `capture_sglang` around a supported state update and route verify, resolve and copy through it | Accepted path, source generation and recorded state selection |
+| [PyTorch distributed](docs/collective-capture.md) | Use `AllReduceCapture` per rank, then `collectives --world-size N --require-formal` | Same in-place SUM sequence and no recorded buffer reuse before completion |
+| [CI](docs/formal-ci.md) | Require both tools and a [separate plan](docs/trace-proofs.md#check-an-independent-schedule) when available | Fail on unexpected findings, missing coverage or checker disagreement |
+
+**Scope.** The compiler checks 71 Rattle function contracts. AnTT checks
+inductive arguments and arithmetic obligations. A successful replay covers
+the specified transitions on the recorded input. It assumes faithful
+instrumentation and trusted tools. It does not establish model accuracy,
+GPU memory ordering or the correctness of arbitrary kernels.
+
+### Reconstruct evidence with Python alone
+
+From a checkout, the following also works without prebuilt tools, third-party
+packages or a GPU.
 
 ```sh
 python -m pip install .

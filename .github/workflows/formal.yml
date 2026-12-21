@@ -1,0 +1,57 @@
+name: Formal verification
+
+on:
+  release:
+    types: [published]
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Verification mode
+        type: choice
+        required: true
+        options: [release, source]
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    name: Verify with pinned release executables
+    if: >-
+      github.repository == 'tgghzyh/triton-guard' &&
+      ((github.event_name == 'release' && github.event.release.tag_name == 'v3.0.0') ||
+       (github.event_name == 'push' && vars.FORMAL_RELEASE == 'v3.0.0') ||
+       (github.event_name == 'workflow_dispatch' && inputs.mode == 'release'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - run: bash ci/formal_ci.sh release
+
+  source:
+    name: Prove current source with a trusted bootstrap
+    if: >-
+      github.repository == 'tgghzyh/triton-guard' &&
+      github.event_name == 'workflow_dispatch' && inputs.mode == 'source' &&
+      github.ref == 'refs/heads/main' && vars.FORMAL_RUNNER_ENABLED == 'true' &&
+      vars.FORMAL_RUNNER_LABEL == 'tg-formal-ephemeral'
+    environment: formal-bootstrap
+    concurrency:
+      group: triton-guard-formal-bootstrap
+      cancel-in-progress: false
+    runs-on: [self-hosted, linux, x64, "${{ vars.FORMAL_RUNNER_LABEL }}"]
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Run every proof, mutant, replay and test
+        env:
+          TG_UPSTREAM: ${{ vars.FORMAL_UPSTREAM }}
+          TG_ASSETS: ${{ vars.FORMAL_ASSETS }}
+          TG_COMPILER_SHA256: ${{ vars.FORMAL_COMPILER_SHA256 }}
+        run: bash ci/formal_ci.sh source

@@ -103,6 +103,16 @@ needed to check reuse.
 
 ## What Rattle checks
 
+`round_chain` carries each row's generation in the high 32 bits. The
+low field starts at zero while the row awaits resolution. A successful
+nonempty path stores its last node index plus one. The copy must consume
+exactly this code. Empty acceptance or a successful copy closes the row
+with marker 2³² − 2. Reuse needs that marker and a strictly larger
+generation. An out-of-order position, different row, wrong actor or
+incompatible selection cannot supply a new state. The all-ones 64-bit
+word means rejection. The [closed-row theorem](../rattle/theory/README.md#state-across-events)
+extends the strict generation requirement across later admitted events.
+
 The [library](../rattle/src/lib.rt) checks these decisions for the values
 supplied by the [trace extractor](../src/triton_guard/speculation_model.py).
 

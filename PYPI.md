@@ -1,10 +1,30 @@
 # Triton Guard
 
-Verify AI inference cache invariants with [Rattle and AnTT](https://github.com/tgghzyh/triton-guard/blob/main/docs/proofs.md).
-Reduce a recorded failure to a few events and check whether a valid slot
-was reused by the wrong request or held an earlier speculative state.
+**Triton Guard — A Rattle-based formal verification toolkit for AI inference correctness.**
 
-[中文指南](https://github.com/tgghzyh/triton-guard/blob/main/README.zh-CN.md) · [Architecture](https://github.com/tgghzyh/triton-guard/blob/main/docs/architecture.md) · [Experiments](https://github.com/tgghzyh/triton-guard/blob/main/docs/evidence.md)
+Catch an incomplete KV copy, reuse of a buffer before a pending write finishes,
+a stale speculative state, or different collective schedules across ranks.
+The recorder and low-level hardware remain outside the proof.
+
+[中文指南](https://github.com/tgghzyh/triton-guard/blob/main/README.zh-CN.md) · [Rattle contracts](https://github.com/tgghzyh/triton-guard/blob/main/rattle/README.md) · [Architecture](https://github.com/tgghzyh/triton-guard/blob/main/docs/architecture.md)
+
+## Run both tools on a CPU
+
+On [supported Linux x86-64 systems](https://github.com/tgghzyh/triton-guard/blob/main/docs/tools.md),
+install the fixed executables under your user account and check a full ticket history.
+
+```sh
+python -m pip install triton-guard==3.0.0 && triton-guard tools install
+triton-guard sample tickets --out writes.jsonl
+triton-guard verify-trace writes.jsonl --model tickets --json
+triton-guard counterexample writes.jsonl --model tickets --out fault --require-formal
+```
+
+Expect `full_check: true` on the clean history. Open `fault/index.html` for the
+generated fault. See [vLLM and SGLang capture](https://github.com/tgghzyh/triton-guard/blob/main/docs/framework-capture.md)
+and [asynchronous SUM checks](https://github.com/tgghzyh/triton-guard/blob/main/docs/collective-capture.md)
+to use your own recordings. A successful formal check covers the specified decisions
+and arithmetic obligations on the supplied evidence.
 
 ## Check a whole recording
 

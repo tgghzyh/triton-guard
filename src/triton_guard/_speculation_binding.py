@@ -182,7 +182,52 @@ def bind(events: list[dict[str, Any]], take: _Take) -> tuple[str, int | None]:
     rows: dict[int, _Row] = {}
     aliases: dict[str, int] = {}
     pool = 0
-    for event in events:
+    words: dict[int, tuple[int, int]] = {}
+
+    def chain(
+        row: int, position: int, actor: int, tag: int, mode: int, allowed: bool
+    ) -> None:
+        state = rows.get(row)
+        old = words.get(row)
+        last, carried = old or (0, 0)
+        previous = events[last - 1]["row"] if last else row
+        _require(previous == row and (state is None) == (old is None))
+        current = state.generation if state else 0
+        owner = state.owner if state else 0
+        code = state.code if state and mode else 0
+        result = take(
+            "round_chain",
+            carried,
+            previous,
+            row,
+            last,
+            position,
+            current,
+            tag,
+            owner,
+            actor,
+            mode,
+            code,
+        )
+        _require(type(result) is int)
+        if not allowed:
+            _require(result == 2**64 - 1)
+            return
+        generation, low = divmod(result, 2**32)
+        _require(generation == tag and position > last)
+        if last:
+            _require(carried < result)
+        if not mode:
+            _require(low == 0)
+            if last:
+                _require(divmod(carried, 2**32) == (current, 2**32 - 2))
+        else:
+            _require(current == tag and actor == owner)
+            _require(divmod(carried, 2**32) == (current, code if mode == 2 else 0))
+            _require(low == (code if mode == 1 and code else 2**32 - 2))
+        words[row] = position, result
+
+    for position, event in enumerate(events, 1):
         row, tag = event["row"], event["generation"]
         actor = aliases.setdefault(event["request"], len(aliases))
         if event["op"] == "verify":
@@ -212,6 +257,7 @@ def bind(events: list[dict[str, Any]], take: _Take) -> tuple[str, int | None]:
             )
             for child, parent in enumerate(parents):
                 _require(take("draft_parent", live, child, parent + 1) is True)
+            chain(row, position, actor, tag, 0, fresh and closed)
             if not fresh:
                 _require(base == (1 << 64) - 1)
                 return "stale_generation", int(event["step"])
@@ -223,6 +269,8 @@ def bind(events: list[dict[str, Any]], take: _Take) -> tuple[str, int | None]:
         state = rows[row]
         identity = state.owner, actor, state.generation, tag
         action = int(event["op"] == "copy")
+        if state.owner != actor or tag != state.generation or state.phase != action:
+            chain(row, position, actor, tag, action + 1, False)
         commit = None
         if action:
             proposed = take("advance", state.phase, action, state.code)
@@ -263,8 +311,10 @@ def bind(events: list[dict[str, Any]], take: _Take) -> tuple[str, int | None]:
             reason = state.resolve(event["accepted"], allowed, take)
         if reason:
             return reason, int(event["step"])
+        chain(row, position, actor, tag, action + 1, True)
     _require(bool(rows))
     for row, state in rows.items():
+        _require(divmod(words[row][1], 2**32) == (state.generation, 2**32 - 2))
         _require(state.issue(row, state.owner, state.generation, 2, take) == 0)
         _require(state.finish(take))
     return "ok", None

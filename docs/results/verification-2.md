@@ -84,15 +84,20 @@ cards. PyTorch and vLLM used identical prefix schedules. The
 
 ### Fresh device repeat
 
-After the cold build, the same four workload pairs ran again on two A10
-and four RTX 3080 devices on one idle node. An independent preflight on
-the other node detected a new workload and skipped execution there.
-The six participating devices produced 48 new recordings, with 24 clean
-results, 12 prefix overwrites, six copy mismatches and six stale sources.
-All 48 JSONL files matched their archived counterparts byte for byte.
-The rebuilt tools checked 3,222 ordered decisions and 2,694 arithmetic
-facts against the plans. These are repeated measurements of the same
-six event streams.
+After the cold build, the same four workload pairs ran again on all
+four A10 and eight RTX 3080 devices. The second machine's first preflight
+detected another workload and skipped execution. After that workload
+exited, a new preflight confirmed the machine was idle. The two runs
+then provided 48 recordings each. A monitor checked for competing GPU
+processes and was set to withdraw only the test workers.
+
+The 96 new recordings produced 48 clean results, 24 prefix overwrites,
+12 copy mismatches and 12 stale sources. All 96 JSONL files matched
+their archived counterparts byte for byte. The rebuilt tools checked
+6,444 ordered decisions and 5,388 arithmetic facts against the plans
+in this repeat. These are repeated measurements of the same six event
+streams. The new asynchronous ticket model has separate synthetic tests.
+These device runs do not establish hardware callback ordering.
 
 ## Offline reproduction
 

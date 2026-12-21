@@ -1,5 +1,6 @@
 """Compare the Rattle driver with Python using fixtures or trusted JSON Lines."""
 
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -14,41 +15,79 @@ from triton_guard import (
 )
 from triton_guard.cli import _cases, _records
 
+Request = tuple[tuple[str | int, ...], str | int]
+KINDS = {"ok": 0, "layout": 1, "bounds": 2, "overflow": 3}
 
-def compare(binary: Path, label: str, data: dict, recorded: str | None = None) -> None:
-    reference = check_layout(**data)
-    rows, active = data["rows"], data["cols"]
-    stride, pitch = data["stride"], data["kernel_stride"]
-    if rows < 2 or max(rows, stride, pitch) >= 2**32:
-        raise ValueError(f"{label} requires at least two rows and u32 dimensions")
-    args = [rows, active, stride, pitch, reference.bits]
+
+def compare_batch(binary: Path, label: str, requests: list[Request]) -> None:
+    args = [str(arg) for command, _ in requests for arg in command]
     run = subprocess.run(
-        [binary, *map(str, args)],
+        [binary, *args],
         check=True,
         text=True,
         stdout=subprocess.PIPE,
         timeout=30,
     )
-    expected = (
-        f"{str(pitch == stride).lower()} {str(reference.product_fits).lower()} "
-        f"{(rows - 1) * pitch} {stride} {stride - active}"
-    )
-    if run.stdout.strip() != expected:
-        raise ValueError(f"{label}: got {run.stdout!r}, expected {expected!r}")
-    agrees, fits, last, *_ = run.stdout.split()
-    # The driver reports agreement and width. Resolve the first failure
-    # in Python, using the caller's storage length and overflow priority.
-    if agrees == "true":
-        kind = "ok" if fits == "true" else "overflow"
-    elif pitch >= (1 << (reference.bits - 1)):
-        kind = "overflow"
-    else:
-        kind = "bounds" if pitch >= reference.storage else "layout"
-    if kind != reference.kind or (recorded is not None and kind != recorded):
+    actual = run.stdout.splitlines()
+    if not requests or len(actual) != len(requests):
         raise ValueError(
-            f"{label}: replay={kind}, python={reference.kind}, fixture={recorded}"
+            f"{label}: expected {len(requests)} decisions, observed {len(actual)}"
         )
-    print(f"{label}  {kind}  last row product {last}")
+    for (command, answer), got in zip(requests, actual, strict=True):
+        want = str(answer).lower()
+        if got != want:
+            raise ValueError(f"{label} {command}: expected {want}, got {got!r}")
+
+
+def compare(binary: Path, label: str, data: dict, recorded: str | None = None) -> None:
+    reference = check_layout(**data)
+    rows, active = data["rows"], data["cols"]
+    stride, pitch = data["stride"], data["kernel_stride"]
+    bits, storage = reference.bits, reference.storage
+    if max(rows, stride, pitch) >= 2**32 or storage >= 2**64:
+        raise ValueError(f"{label} requires u32 dimensions and u64 storage")
+    if recorded is not None and reference.kind != recorded:
+        raise ValueError(f"{label}: python={reference.kind}, fixture={recorded}")
+
+    # Ask Rattle to decide the failure class and first row independently.
+    # A clean view uses the zero sentinel since both bases are zero.
+    args = (rows, stride, pitch, bits)
+    requests: list[Request] = [
+        (("layout_inside", rows, active, stride, storage), True),
+        (("layout_inside", rows, active, pitch, storage), reference.all_in_bounds),
+        (("layout_last_safe", pitch, bits), reference.max_safe_rows - 1),
+        (("layout_first", *args), reference.row or 0),
+        (("layout_kind", *args, storage), KINDS[reference.kind]),
+    ]
+    # Verify Python's proposed boundary by adjacent products whenever a
+    # u32 row can overflow, even if this particular view is shorter.
+    if reference.max_safe_rows < 2**32:
+        requests.append(
+            (("layout_boundary", pitch, bits, reference.max_safe_rows), True)
+        )
+    if reference.row is not None:
+        if reference.col != 0 or reference.actual is None or reference.expected is None:
+            raise ValueError(f"{label}: missing row-start witness")
+        requests.extend(
+            [
+                (("slot", reference.row, stride, 0), reference.expected),
+                (("slot", reference.row, pitch, 0), reference.actual),
+            ]
+        )
+    last = (rows - 1) * pitch
+    if rows > 1:
+        # Retain the original row-one, gap and product checks on their domain.
+        expected = f"{pitch == stride} {reference.product_fits} {last} {stride} {stride - active}"
+        requests.append(((rows, active, stride, pitch, bits), expected))
+    else:
+        # The row-one probe is undefined here. One live element per row
+        # checks just the base against the exclusive signed limit.
+        requests.append(
+            (("layout_inside", rows, 1, pitch, 1 << (bits - 1)), reference.product_fits)
+        )
+    compare_batch(binary, label, requests)
+    witness = "" if reference.ok else f" at row {reference.row}, column 0"
+    print(f"{label}  {reference.kind}{witness}  last row product {last}")
 
 
 def compare_slots(binary: Path) -> None:
@@ -235,6 +274,15 @@ def compare_history(binary: Path) -> None:
     print(f"Matched {len(stamps)} generation comparisons")
 
 
+def compare_models(binary: Path) -> None:
+    for name, label in [("model", "history"), ("layout", "layout")]:
+        path = Path(__file__).with_name(f"{name}-cases.json")
+        rows = json.loads(path.read_text("utf-8"))
+        requests = [((command, *values), answer) for command, values, answer in rows]
+        compare_batch(binary, label, requests)
+        print(f"Matched {len(rows)} {label} controls in one batch")
+
+
 def main(binary: Path, path: str | None = None) -> None:
     if path is not None:
         count = 0
@@ -262,10 +310,33 @@ def main(binary: Path, path: str | None = None) -> None:
             )
             compare(binary, f"i{bits} {rows} rows", spec, outcome)
     print("Matched 4 width controls")
+
+    # Exercise precedence and padding with complete views as well as the
+    # individual arithmetic controls in layout-cases.json.
+    controls = [
+        (1, 1, 1, 2**32 - 1, 32, 1, "ok"),
+        (2, 1, 1, 2**31, 32, 2, "overflow"),
+        (2, 1, 1, 2**31, 64, 2, "bounds"),
+        (2, 2, 2, 4, 32, 4, "bounds"),
+        (2, 2, 2, 4, 32, 5, "layout"),
+        (2**31, 3, 4, 6, 32, 2**33, "layout"),
+    ]
+    for i, (rows, cols, stride, pitch, bits, storage, outcome) in enumerate(controls):
+        spec = dict(
+            rows=rows,
+            cols=cols,
+            stride=stride,
+            kernel_stride=pitch,
+            bits=bits,
+            storage=storage,
+        )
+        compare(binary, f"layout {i}", spec, outcome)
+    print(f"Matched {len(controls)} layout precedence controls")
     compare_slots(binary)
     compare_copies(binary)
     compare_history(binary)
     compare_conflicts(binary)
+    compare_models(binary)
 
 
 if __name__ == "__main__":

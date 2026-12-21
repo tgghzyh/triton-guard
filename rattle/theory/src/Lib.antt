@@ -1,4 +1,4 @@
-from Prim.Native.Nat use ℕ, ◌<◌, ◌+◌, ◌*◌
+from Prim.Native.Nat use ℕ, zero, suc, ◌<◌, ◌+◌, ◌*◌
 
 -- Cubical equality specialized to natural numbers.
 abbrev pub Equal : ℕ → ℕ → Type 0
@@ -49,3 +49,284 @@ stable_page prior current capacity same offset _ i = (same i) * capacity + offse
 pub stale_generation : (producer current : ℕ) → producer < current →
     Equal producer current → 0 < 0
 stale_generation producer current earlier same = omega
+
+-- A fixed logical coordinate is preserved over a finite chain of resumes.
+-- The recorder and extractor must supply every adjacent comparison.
+compose : (a b c : ℕ) → Equal a b → Equal b c → Equal a c
+compose a b c ab bc = omega
+
+pub retained : (n : ℕ) → (page : ℕ → ℕ) →
+    ((j : ℕ) → j < n → Equal (page j) (page (suc j))) →
+    Equal (page zero) (page n)
+retained zero page _ = λ i. page zero
+retained (suc n) page links =
+    compose (page zero) (page n) (page (suc n))
+        (retained n page (λ j h. links j (omega))) (links n (omega))
+
+pub retained_slot : (n capacity offset : ℕ) → offset < capacity →
+    (page : ℕ → ℕ) →
+    ((j : ℕ) → j < n → Equal (page j) (page (suc j))) →
+    Equal (page zero * capacity + offset) (page n * capacity + offset)
+retained_slot n capacity offset live page links =
+    stable_page (page zero) (page n) capacity (retained n page links) offset live
+
+-- Every reuse advances exactly once. Induct over reallocations of one page.
+advance : (first prior next n : ℕ) → Equal prior (first + n) →
+    Equal next (prior + 1) → Equal next (first + suc n)
+advance first prior next n chain step = omega
+
+pub generation_chain : (n : ℕ) → (tag : ℕ → ℕ) →
+    ((j : ℕ) → j < n → Equal (tag (suc j)) (tag j + 1)) →
+    Equal (tag n) (tag zero + n)
+generation_chain zero tag _ = omega
+generation_chain (suc n) tag links =
+    advance (tag zero) (tag n) (tag (suc n)) n
+        (generation_chain n tag (λ j h. links j (omega))) (links n (omega))
+
+-- A chain of strictly increasing accepted node codes cannot return to
+-- the root or reuse an earlier code. Code zero denotes the initial state.
+next_code : (n prior next : ℕ) → n < prior + 1 → prior < next →
+    suc n < next + 1
+next_code n prior next seen step = omega
+
+pub path_bound : (n : ℕ) → (code : ℕ → ℕ) →
+    ((j : ℕ) → j < n → code j < code (suc j)) →
+    n < code n + 1
+path_bound zero code _ = omega
+path_bound (suc n) code edges =
+    next_code n (code n) (code (suc n))
+        (path_bound n code (λ j h. edges j (omega))) (edges n (omega))
+
+-- For one page, before j and after j are the acting alias's membership
+-- bits on either side of transition j. Count both to avoid subtraction.
+pub memberships : ℕ → (ℕ → ℕ) → ℕ
+memberships zero bits = zero
+memberships (suc n) bits = memberships n bits + bits n
+
+balance_step : (initial current next lost gained old new : ℕ) →
+    Equal (current + lost) (initial + gained) →
+    Equal (current + new) (next + old) →
+    Equal (next + (lost + old)) (initial + (gained + new))
+balance_step initial current next lost gained old new chain step = omega
+
+-- Conservation across every finite prefix, including a last release to
+-- zero references and a subsequent allocation on the retired page.
+pub reference_balance : (n : ℕ) → (refs before after : ℕ → ℕ) →
+    ((j : ℕ) → j < n →
+        Equal (refs j + after j) (refs (suc j) + before j)) →
+    Equal (refs n + memberships n before) (refs zero + memberships n after)
+unfolding memberships
+reference_balance zero refs before after _ = λ i. refs zero + zero
+reference_balance (suc n) refs before after links =
+    balance_step (refs zero) (refs n) (refs (suc n))
+        (memberships n before) (memberships n after) (before n) (after n)
+        (reference_balance n refs before after (λ j h. links j (omega)))
+        (links n (omega))
+
+-- Generations cannot decrease on any transition, including reads,
+-- releases and both halves of a detach.
+advance_epoch : (a b c : ℕ) → a < b + 1 → b < c + 1 → a < c + 1
+advance_epoch a b c first last = omega
+
+epoch_chain : (n : ℕ) → (tag : ℕ → ℕ) →
+    ((j : ℕ) → j < n → tag j < tag (suc j) + 1) →
+    tag zero < tag n + 1
+epoch_chain zero tag _ = below_next (tag zero)
+epoch_chain (suc n) tag links =
+    advance_epoch (tag zero) (tag n) (tag (suc n))
+        (epoch_chain n tag (λ j h. links j (omega))) (links n (omega))
+
+freeze_step : (first prior next old new : ℕ) →
+    first < prior + 1 → prior < next + 1 →
+    (Equal first prior → Equal old 1) →
+    (Equal prior next → Equal old 1 → Equal new 1) →
+    Equal first next → Equal new 1
+freeze_step first prior next old new chain link frozen step same =
+    step (omega) (frozen (omega))
+
+-- Start immediately after a share. A last-holder release cannot make
+-- that generation writable again, even after arbitrary other events.
+pub frozen_generation : (n : ℕ) → (tag frozen : ℕ → ℕ) →
+    Equal (frozen zero) 1 →
+    ((j : ℕ) → j < n → tag j < tag (suc j) + 1) →
+    ((j : ℕ) → j < n → Equal (tag j) (tag (suc j)) →
+        Equal (frozen j) 1 → Equal (frozen (suc j)) 1) →
+    Equal (tag zero) (tag n) → Equal (frozen n) 1
+frozen_generation zero tag frozen shared _ _ _ = shared
+frozen_generation (suc n) tag frozen shared epochs flags same =
+    freeze_step (tag zero) (tag n) (tag (suc n)) (frozen n) (frozen (suc n))
+        (epoch_chain n tag (λ j h. epochs j (omega))) (epochs n (omega))
+        (frozen_generation n tag frozen shared
+            (λ j h. epochs j (omega)) (λ j h. flags j (omega)))
+        (flags n (omega)) same
+
+-- Speculative epoch numbers may skip values. For any starting round
+-- and any number of successful reuses the distance is at least the count.
+epoch_distance : (n initial prior next : ℕ) →
+    initial + n < prior + 1 → prior < next →
+    initial + suc n < next + 1
+epoch_distance n initial prior next chain step = omega
+
+pub strict_epochs : (n : ℕ) → (tag : ℕ → ℕ) →
+    ((j : ℕ) → j < n → tag j < tag (suc j)) →
+    tag zero + n < tag n + 1
+strict_epochs zero tag _ = omega
+strict_epochs (suc n) tag links =
+    epoch_distance n (tag zero) (tag n) (tag (suc n))
+        (strict_epochs n tag (λ j h. links j (omega))) (links n (omega))
+
+-- Follow the actual parent function backwards from the selected code.
+-- A gap, a sibling jump, or a different root breaks an edge premise.
+pub rewind : ℕ → (ℕ → ℕ) → ℕ → ℕ
+rewind zero parent end = end
+rewind (suc n) parent end = rewind n parent (parent end)
+
+pub accepted_root : (n : ℕ) → (code parent : ℕ → ℕ) →
+    Equal (code zero) zero →
+    ((j : ℕ) → j < n → Equal (parent (code (suc j))) (code j)) →
+    Equal (rewind n parent (code n)) zero
+unfolding rewind
+accepted_root zero code parent root _ = root
+accepted_root (suc n) code parent root links =
+    compose (rewind n parent (parent (code (suc n))))
+        (rewind n parent (code n)) zero
+        (λ i. rewind n parent (links n (omega) i))
+        (accepted_root n code parent root (λ j h. links j (omega)))
+
+-- One positive consume_record result for each successive cursor gives
+-- exactly n positions, including repeated rows of the same width.
+pub schedule_count : (n : ℕ) → (cursor : ℕ → ℕ) →
+    Equal (cursor zero) zero →
+    ((j : ℕ) → j < n → Equal (cursor (suc j)) (cursor j + 1)) →
+    Equal (cursor n) n
+schedule_count n cursor start links =
+    compose (cursor n) (cursor zero + n) n
+        (generation_chain n cursor links) (omega)
+
+-- For each admitted event, issued, completed and cancelled are the
+-- respective action indicators. Project onto one page (other events
+-- contribute zeros) or sum the entire pool. Track the terminal actions
+-- separately so cancellation cannot silently consume a second write.
+pending_step : (prior next plans done stops issued completed cancelled : ℕ) →
+    Equal (prior + done + stops) plans →
+    Equal (prior + issued) (next + completed + cancelled) →
+    Equal (next + (done + completed) + (stops + cancelled)) (plans + issued)
+pending_step prior next plans done stops issued completed cancelled prefix step = omega
+
+pub pending_balance : (n : ℕ) → (pending issued completed cancelled : ℕ → ℕ) →
+    Equal (pending zero) zero →
+    ((j : ℕ) → j < n → Equal (pending j + issued j)
+        (pending (suc j) + completed j + cancelled j)) →
+    Equal (pending n + memberships n completed + memberships n cancelled)
+        (memberships n issued)
+unfolding memberships
+pending_balance zero pending issued completed cancelled empty _ = omega
+pending_balance (suc n) pending issued completed cancelled empty links =
+    pending_step (pending n) (pending (suc n)) (memberships n issued)
+        (memberships n completed) (memberships n cancelled)
+        (issued n) (completed n) (cancelled n)
+        (pending_balance n pending issued completed cancelled empty
+            (λ j h. links j (omega)))
+        (links n (omega))
+
+drained_counts : (pending plans done stops : ℕ) →
+    Equal (pending + done + stops) plans →
+    (Equal pending zero → Equal (done + stops) plans) ×
+    (Equal (done + stops) plans → Equal pending zero)
+drained_counts pending plans done stops balance =
+    (λ empty. omega, λ closed. omega)
+
+-- At the final fence there is no debt exactly when every issuance
+-- is accounted for by the combined completion and cancellation counts.
+pub drained_iff : (n : ℕ) → (pending issued completed cancelled : ℕ → ℕ) →
+    Equal (pending zero) zero →
+    ((j : ℕ) → j < n → Equal (pending j + issued j)
+        (pending (suc j) + completed j + cancelled j)) →
+    (Equal (pending n) zero →
+        Equal (memberships n completed + memberships n cancelled) (memberships n issued)) ×
+    (Equal (memberships n completed + memberships n cancelled) (memberships n issued) →
+        Equal (pending n) zero)
+drained_iff n pending issued completed cancelled empty links =
+    drained_counts (pending n) (memberships n issued)
+        (memberships n completed) (memberships n cancelled)
+        (pending_balance n pending issued completed cancelled empty links)
+
+-- Project the suffix after a complete (2) or cancel (3) onto one ID.
+-- Action 0 means another ID or a page operation. The ID's state then
+-- stutters. A successful ticket_step on this ID needs phase 0 or 1.
+no_active_step : (phase action : ℕ) → 1 < phase → phase < 2 → Equal action zero
+no_active_step phase action terminal active = omega
+
+must_idle : (phase action : ℕ) → 1 < phase →
+    (0 < action → phase < 2) → Equal action zero
+must_idle phase zero terminal valid = λ i. zero
+must_idle phase (suc a) terminal valid =
+    no_active_step phase (suc a) terminal (valid (omega))
+
+terminal_step : (first current next action : ℕ) → 1 < first →
+    Equal first current → (Equal action zero → Equal current next) →
+    (0 < action → current < 2) → Equal first next
+terminal_step first current next action closed prior idle valid =
+    compose first current next prior (idle (must_idle current action (omega) valid))
+
+pub terminal_suffix : (n : ℕ) → (phase action : ℕ → ℕ) → 1 < phase zero →
+    ((j : ℕ) → j < n → Equal (action j) zero → Equal (phase j) (phase (suc j))) →
+    ((j : ℕ) → j < n → 0 < action j → phase j < 2) →
+    Equal (phase zero) (phase n)
+terminal_suffix zero phase action closed idle valid = λ i. phase zero
+terminal_suffix (suc n) phase action closed idle valid =
+    terminal_step (phase zero) (phase n) (phase (suc n)) (action n) closed
+        (terminal_suffix n phase action closed
+            (λ j h. idle j (omega)) (λ j h. valid j (omega)))
+        (idle n (omega)) (valid n (omega))
+
+still_closed : (first current : ℕ) → 1 < first → Equal first current → 1 < current
+still_closed first current closed same = omega
+
+-- Even after n intervening events, no second completion, cancellation
+-- or reissue of this ticket ID can be admitted.
+pub no_second_finish : (n : ℕ) → (phase action : ℕ → ℕ) → 1 < phase zero →
+    ((j : ℕ) → j < n → Equal (action j) zero → Equal (phase j) (phase (suc j))) →
+    ((j : ℕ) → j < suc n → 0 < action j → phase j < 2) →
+    Equal (action n) zero
+no_second_finish n phase action closed idle valid =
+    must_idle (phase n) (action n)
+        (still_closed (phase zero) (phase n) closed
+            (terminal_suffix n phase action closed idle (λ j h. valid j (omega))))
+        (valid n (omega))
+
+-- For each accepted planned_row, next + start = prior + end and
+-- start ≤ end. A cursor may start at a nonzero offset in a packed batch.
+row_balance : (prior next start finish : ℕ) →
+    Equal (next + start) (prior + finish) → Equal (prior + finish) (next + start)
+row_balance prior next start finish step = omega
+
+pub packed_width : (n : ℕ) → (cursor start finish : ℕ → ℕ) →
+    ((j : ℕ) → j < n →
+        Equal (cursor (suc j) + start j) (cursor j + finish j)) →
+    Equal (cursor n + memberships n start) (cursor zero + memberships n finish)
+packed_width n cursor start finish links =
+    reference_balance n cursor start finish
+        (λ j h. row_balance (cursor j) (cursor (suc j)) (start j) (finish j) (links j h))
+
+row_order : (prior next start finish : ℕ) → start < finish + 1 →
+    Equal (next + start) (prior + finish) → prior < next + 1
+row_order prior next start finish live step = omega
+
+strictly_separate : (left right x y : ℕ) → left < right + 1 →
+    x < left → right < y + 1 → x < y
+strictly_separate left right x y ordered before after = omega
+
+-- cursor 0 is the exclusive end of any earlier slice. cursor n is
+-- the inclusive start of a later one, with n intervening rows. The
+-- induction in epoch_chain works even when some widths are zero.
+pub separated_slices : (n : ℕ) → (cursor start finish : ℕ → ℕ) →
+    ((j : ℕ) → j < n → start j < finish j + 1) →
+    ((j : ℕ) → j < n →
+        Equal (cursor (suc j) + start j) (cursor j + finish j)) →
+    (x y : ℕ) → x < cursor zero → cursor n < y + 1 → x < y
+separated_slices n cursor start finish ranges links x y =
+    strictly_separate (cursor zero) (cursor n) x y
+        (epoch_chain n cursor (λ j h.
+            row_order (cursor j) (cursor (suc j)) (start j) (finish j)
+                (ranges j h) (links j h)))

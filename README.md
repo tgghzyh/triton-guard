@@ -1,45 +1,92 @@
 # Triton Guard
 
 **Verify AI inference cache invariants with [Rattle](rattle/README.md).**
-Two requests can use valid addresses and still corrupt each other's KV cache.
-Triton Guard reduces a recorded failure to the relevant events. AnTT checks
-proofs about their addresses and order. Compiled Rattle functions with
-explicit contracts recheck the decisions.
+Two requests can share a KV page until one needs to write. If a copy
+drops even one word, the page table can still look correct. Triton Guard
+checks recorded transitions, generates AnTT proof obligations and replays
+the decisions with Rattle functions whose contracts are checked separately.
 
-[中文](README.zh-CN.md) · [Quick start](#quick-start) · [Architecture](docs/architecture.md) · [Experiments](docs/evidence.md) · [CI](docs/ci.md) · [Compatibility](docs/compatibility.md) · [Changes](CHANGELOG.md)
+[中文](README.zh-CN.md) · [Quick start](#quick-start) · [Formal checks](docs/trace-proofs.md) · [Architecture](docs/architecture.md) · [Experiments](docs/evidence.md) · [CI](docs/ci.md) · [Changes](CHANGELOG.md)
 
-[Proof results](docs/results/proofs.txt) · **11 Rattle contracts** · **8 faulty implementations rejected** · [Four cache counterexamples](docs/proofs.md)
+[Verification record](docs/results/verification-2.md) · **62 Rattle contracts** · **Archived writes from 12 GPUs** · **20 vLLM generation traces replayed**
 
 ## Quick start
 
-### Check a counterexample from this checkout
-
-In this [three-step trace](examples/prefix-overwrite.jsonl), request `r0`
-pauses, `r1` writes slot 8, then `r0` resumes expecting slots 8 and 9 to be
-intact. Each batch passes its own address check. The cross-step contract
-catches the overlap. Run from the repository root with Python 3.10+.
-These evidence commands require version 1.2 or later.
+Use Python 3.10+ in a virtual environment at the root of this checkout.
+The 2.0 commands below work without a GPU or a framework installation.
 
 ```sh
 python -m pip install .
-triton-guard minimize examples/prefix-overwrite.jsonl --continuity --out paused
-triton-guard certify --bundle paused --out proof
-triton-guard verify-proof proof --against examples/prefix-overwrite.jsonl --json
+triton-guard sample ownership --out copy.jsonl
+triton-guard prove copy.jsonl --model ownership --out proof
+triton-guard check-proof proof --against copy.jsonl --model ownership --json
 ```
 
-This CPU check reproduces the reduction and rebuilds the evidence.
-Expect `original: matched`, `antt: not_run`, `rattle: not_run` and
-`full_check: false`. For formal verification, [build the pinned tools](docs/proofs.md#run-the-formal-checks)
-and require all three checks.
+The last command rebuilds the evidence from your original recording.
+Expect `kind: ok` and `full_check: false` until you run the formal tools.
+To catch a short copy, change just the second destination word from 42
+to 0 using the bundled faulty recording.
 
 ```sh
-triton-guard verify-proof proof --against examples/prefix-overwrite.jsonl \
+triton-guard sample copy-mismatch --out short.jsonl
+triton-guard prove short.jsonl --model ownership --out broken
+triton-guard check-proof broken --against short.jsonl --expect copy_mismatch
+```
+
+Omit `--expect copy_mismatch` to require a clean trace. The same check then
+exits 1. Use fresh output paths for each export.
+
+### Catch missing observations
+
+If a copy reports one word and snapshots only that word, a lost second
+word is invisible. Use the scheduler's intended width as a separate
+input. Try this with a [real CUDA copy](docs/results/cuda-history/cow-short.jsonl)
+and a [two-word plan](examples/plans/cow.jsonl).
+
+```sh
+trace=docs/results/cuda-history/cow-short.jsonl
+triton-guard prove "$trace" --model ownership --coverage examples/plans/cow.jsonl --out observed
+triton-guard check-proof observed --model ownership --against "$trace" \
+  --coverage examples/plans/cow.jsonl --require-coverage --expect copy_mismatch
+```
+
+The fault is at word 1 on block 2. A truncated recording cannot satisfy
+the same plan. [Collect your own data](docs/trace-proofs.md#check-an-independent-schedule)
+or run a [vLLM write and full readback](docs/prefix-model.md) on CUDA.
+
+### Require formal verification
+
+[Build the pinned tools](docs/trace-proofs.md#build-and-check-the-tools) and run
+
+```sh
+triton-guard check-proof proof --against copy.jsonl --model ownership \
   --antt "$ANTT_BIN" --rattle "$RATTLE_BIN" --require-formal --json
 ```
 
-A passing result establishes the reported conflict under the
-[recording assumptions](docs/proofs.md#what-the-result-means).
-Actual device stores and the model's output need separate observations.
+`full_check: true` means AnTT accepted every reconstructed declaration
+and the compiled Rattle driver agreed with every recorded decision and
+control. The [library proofs](rattle/README.md) cover the specified
+functions. The recorder, Python extraction and toolchain remain trusted.
+
+| What to verify | Model | Try a fault with `triton-guard sample` |
+| --- | --- | --- |
+| [A prefix surviving multiple appends](docs/prefix-model.md) | `prefix` | `prefix-overwrite` |
+| [Ownership, reuse and copied words](docs/ownership-model.md) | `ownership` | `copy-mismatch` |
+| [Accepted paths and final state](docs/speculation-model.md) | `speculation` | `invalid-path` or `stale-source` |
+| [Write tickets, cancellation and late callbacks](docs/ticket-model.md) | `tickets` | `duplicate-complete` or `pending-write` |
+
+For a single tensor view, [check the layout](docs/layout-contracts.md)
+with the same driver. This example finds a different row pitch at row 1.
+The command exits 1 with `kind=layout` and `rattle=passed` when both
+implementations identify the same fault. It does not allocate a tensor.
+
+```sh
+triton-guard check --rows 2 --cols 2 --stride 2 --kernel-stride 4 \
+  --storage 5 --rattle "$RATTLE_BIN" --json
+```
+
+Use [reduced failure certificates](docs/proofs.md) to share a smaller
+reproducer for a specific disagreement.
 
 ### Replay a late write with the published package
 

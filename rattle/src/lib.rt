@@ -161,3 +161,1500 @@ pub fn copy_matches(row: u32, capacity: u32, node: u32, current: u32, source: u3
     }
     slot == physical_slot(row, capacity, node)
 }
+
+/// One resume of an append-only request. The caller supplies the number
+/// of changed page mappings and intervening writes to live slots.
+#[total]
+pub fn prefix_transition(
+    prior_step: u32, next_step: u32, old_length: u32, prefix_length: u32,
+    next_length: u32, remapped: u32, overwritten: u32
+) -> bool
+    ensures {
+        (result ≡ true →
+            (prior_step < next_step) × (old_length ≡ prefix_length) ×
+            (old_length ≤ next_length) × (remapped ≡ 0) × (overwritten ≡ 0)) ×
+        (prior_step < next_step → old_length ≡ prefix_length →
+            old_length ≤ next_length → remapped ≡ 0 → overwritten ≡ 0 →
+            result ≡ true)
+    }
+{
+    if prior_step >= next_step {
+        return false;
+    }
+    if old_length != prefix_length {
+        return false;
+    }
+    if old_length > next_length {
+        return false;
+    }
+    if remapped != 0 {
+        return false;
+    }
+    overwritten == 0
+}
+
+/// Caller supplies membership and the sticky read-only flag from one pool.
+#[total]
+pub fn write_permitted(
+    producer: u32, current: u32, refs: u32, member: u32, frozen: u32
+) -> bool
+    ensures {
+        (result ≡ true →
+            (producer ≡ current) × (refs ≡ 1) × (member ≡ 1) × (frozen ≡ 0)) ×
+        (producer ≡ current → refs ≡ 1 → member ≡ 1 → frozen ≡ 0 → result ≡ true)
+    }
+{
+    if producer != current {
+        return false;
+    }
+    if refs != 1 {
+        return false;
+    }
+    if member != 1 {
+        return false;
+    }
+    frozen == 0
+}
+
+/// Compare a synchronized source word with both observations after a copy.
+#[total]
+pub fn cow_cell(
+    source_page: u32, target_page: u32, before: u32, retained: u32, copied: u32
+) -> bool
+    ensures {
+        (result ≡ true →
+            (eqb source_page target_page ≡ false) ×
+            (before ≡ retained) × (before ≡ copied)) ×
+        (eqb source_page target_page ≡ false →
+            before ≡ retained → before ≡ copied → result ≡ true)
+    }
+{
+    if source_page == target_page {
+        return false;
+    }
+    if before != retained {
+        return false;
+    }
+    before == copied
+}
+
+/// A new generation needs zero live references. Widen before advancing
+/// the previous generation so a wrapped u32 tag can never pass.
+#[total]
+pub fn page_reusable(refs: u32, previous: u32, proposed: u32) -> bool
+    ensures {
+        (result ≡ true → (refs ≡ 0) × (previous + 1 ≡ proposed)) ×
+        (refs ≡ 0 → previous + 1 ≡ proposed → result ≡ true)
+    }
+{
+    if refs != 0 {
+        return false;
+    }
+    (previous as u64) + 1 == (proposed as u64)
+}
+
+/// On a live generation, joining requires absence. All other uses require
+/// membership. A sum of one also rules out non-binary membership flags.
+#[total]
+pub fn reference_valid(
+    tag: u32, current: u32, refs: u32, member: u32, joining: u32
+) -> bool
+    ensures {
+        (result ≡ true →
+            (tag ≡ current) × (0 < refs) × (member + joining ≡ 1)) ×
+        (tag ≡ current → 0 < refs → member + joining ≡ 1 → result ≡ true)
+    }
+{
+    if tag != current {
+        return false;
+    }
+    if refs == 0 {
+        return false;
+    }
+    (member as u64) + (joining as u64) == 1
+}
+
+/// Zero codes denote the pre-draft state. A candidate i has code i + 1.
+/// A live child can extend the accepted path only from its exact parent.
+/// The caller supplies the recorded parent for each child within the tree.
+#[total]
+pub fn accepted_edge(live: u32, child: u32, parent_code: u32, previous_code: u32) -> bool
+    requires { 0 < live }
+    ensures {
+        (result ≡ true →
+            (child < live) × (parent_code ≤ child) × (parent_code ≡ previous_code)) ×
+        (child < live → parent_code ≤ child → parent_code ≡ previous_code → result ≡ true)
+    }
+{
+    if child >= live {
+        return false;
+    }
+    if parent_code > child {
+        return false;
+    }
+    parent_code == previous_code
+}
+
+/// A rejected draft closes with no copy. A nonempty path needs one copy.
+#[total]
+pub fn resolution_complete(accepted: u32, copies: u32) -> bool
+    ensures {
+        (accepted ≡ 0 → result ≡ eqb copies 0) ×
+        (0 < accepted → result ≡ eqb copies 1)
+    }
+{
+    if accepted == 0 {
+        return copies == 0;
+    }
+    copies == 1
+}
+
+/// A round is awaiting resolution (0), awaiting a copy (1), or closed (2).
+/// Only resolution and copy events can be submitted to an open round.
+#[total]
+pub fn round_action(
+    owner: u32, actor: u32, current: u32, tag: u32, phase: u32, action: u32
+) -> bool
+    requires { (phase ≤ 2) × (action < 2) }
+    ensures {
+        (result ≡ true → (owner ≡ actor) × (current ≡ tag) × (phase ≡ action)) ×
+        (owner ≡ actor → current ≡ tag → phase ≡ action → result ≡ true)
+    }
+{
+    if owner != actor {
+        return false;
+    }
+    if current != tag {
+        return false;
+    }
+    phase == action
+}
+
+/// Zero means unseen. A fresh destination accepts the first recorded tag.
+/// A retired page needs its successor. The sentinel is outside u32.
+#[total]
+pub fn owner_stamp(known: u32, refs: u32, previous: u32, proposed: u32) -> u64
+    ensures {
+        (result ≤ 4294967296) ×
+        (result < 4294967296 → (result ≡ proposed) × (refs ≡ 0) ×
+            (known ≤ 1) × (known ≡ 1 → previous + 1 ≡ proposed)) ×
+        (refs ≡ 0 → known ≡ 0 → result ≡ proposed) ×
+        (refs ≡ 0 → known ≡ 1 → previous + 1 ≡ proposed → result ≡ proposed)
+    }
+{
+    if refs > 0 {
+        return 4294967296;
+    }
+    if known == 0 {
+        return proposed as u64;
+    }
+    if known == 1 {
+        if (previous as u64) + 1 == (proposed as u64) {
+            return (previous as u64) + 1;
+        }
+    }
+    4294967296
+}
+
+/// Action 0 opens a generation admitted by owner_stamp. Share adds one,
+/// release (including the source of a detach) drops one. Read and write
+/// preserve the count. Returning 2^32 rejects an invalid operation.
+#[total]
+pub fn owner_refs(
+    action: u32, tag: u32, current: u32, refs: u32, member: u32, frozen: u32
+) -> u64
+    ensures {
+        (result ≤ 4294967296) ×
+        (result < 4294967296 → (tag ≡ current) × (action ≤ 4) ×
+            (action ≡ 0 → (refs ≡ 0) × (member ≡ 0) × (result ≡ 1)) ×
+            (0 < action → 0 < refs) ×
+            (action ≡ 1 → (member ≡ 0) × (result ≡ refs + 1)) ×
+            (1 < action → member ≡ 1) ×
+            (action ≡ 2 → result + 1 ≡ refs) ×
+            (2 < action → result ≡ refs) ×
+            (action ≡ 4 → (refs ≡ 1) × (frozen ≡ 0))) ×
+        (tag ≡ current → action ≡ 0 → refs ≡ 0 → member ≡ 0 → result ≡ 1) ×
+        (tag ≡ current → action ≡ 1 → 0 < refs → refs < 4294967295 →
+            member ≡ 0 → result ≡ refs + 1) ×
+        (tag ≡ current → action ≡ 2 → 0 < refs → member ≡ 1 → result + 1 ≡ refs) ×
+        (tag ≡ current → action ≡ 3 → 0 < refs → member ≡ 1 → result ≡ refs) ×
+        (tag ≡ current → action ≡ 4 → refs ≡ 1 → member ≡ 1 → frozen ≡ 0 → result ≡ 1)
+    }
+{
+    if tag != current {
+        return 4294967296;
+    }
+    if action == 0 {
+        if (refs as u64) + (member as u64) == 0 {
+            return 1;
+        }
+        return 4294967296;
+    }
+    if refs < 1 {
+        return 4294967296;
+    }
+    if action == 1 {
+        if member == 0 {
+            return (refs as u64) + 1;
+        }
+        return 4294967296;
+    }
+    if member != 1 {
+        return 4294967296;
+    }
+    if action == 2 {
+        return (refs as u64) - 1;
+    }
+    if action == 3 {
+        return refs as u64;
+    }
+    if action == 4 {
+        if refs == 1 {
+            if frozen == 0 {
+                return 1;
+            }
+        }
+    }
+    4294967296
+}
+
+/// A sole remaining holder still has an immutable prefix. Only a new
+/// generation resets this flag, even after release of the last alias.
+#[total]
+pub fn owner_frozen(action: u32, frozen: u32) -> u32
+    ensures {
+        (action ≡ 0 → result ≡ 0) ×
+        (action ≡ 1 → result ≡ 1) ×
+        (1 < action → result ≡ frozen) ×
+        (frozen ≤ 1 → result ≤ 1)
+    }
+{
+    if action < 2 {
+        return action;
+    }
+    frozen
+}
+
+/// Pointwise update for any tracked alias. New generations start with
+/// exactly one holder. During a generation all other aliases are stable.
+#[total]
+pub fn owner_member(action: u32, actor: u32, tracked: u32, prior: u32) -> u32
+    ensures {
+        (prior ≤ 1 → result ≤ 1) ×
+        (action ≤ 1 → actor ≡ tracked → result ≡ 1) ×
+        (action ≡ 0 → eqb actor tracked ≡ false → result ≡ 0) ×
+        (action ≡ 2 → actor ≡ tracked → result ≡ 0) ×
+        (0 < action → eqb actor tracked ≡ false → result ≡ prior) ×
+        (2 < action → result ≡ prior)
+    }
+{
+    if actor == tracked {
+        if action <= 1 {
+            return 1;
+        }
+        if action == 2 {
+            return 0;
+        }
+    }
+    if action == 0 {
+        return 0;
+    }
+    prior
+}
+/// Row reuse permits skipped generations but never equality or wraparound.
+#[total]
+pub fn strictly_newer(previous: u32, proposed: u32) -> bool
+    ensures { (result ≡ true → previous < proposed) × (previous < proposed → result ≡ true) }
+{
+    previous < proposed
+}
+
+/// Thread the selected candidate code through a root-to-leaf traversal.
+/// Zero starts the traversal and also signals an invalid extension. A
+/// caller must stop immediately on zero, never restart the path.
+#[total]
+pub fn extend_path(live: u32, child: u32, parent_code: u32, previous_code: u32) -> u32
+    requires { 0 < live }
+    ensures {
+        (result ≤ live) ×
+        (0 < result → (child < live) × (parent_code ≤ child) ×
+            (parent_code ≡ previous_code) × (previous_code < result) × (result ≡ child + 1)) ×
+        (child < live → parent_code ≤ child → parent_code ≡ previous_code → result ≡ child + 1)
+    }
+{
+    if accepted_edge(live, child, parent_code, previous_code) {
+        return child + 1;
+    }
+    0
+}
+
+/// Phase 0 resolves, phase 1 copies, phase 2 is closed. Action 0
+/// resolves with the supplied terminal code. Action 1 consumes it.
+/// Return 3 for an invalid transition. Check owner and tags separately.
+#[total]
+pub fn advance_round(phase: u32, action: u32, code: u32) -> u32
+    requires { (phase ≤ 2) × (action < 2) }
+    ensures {
+        (eqb phase action ≡ false → result ≡ 3) ×
+        (phase ≡ 0 → action ≡ 0 → code ≡ 0 → result ≡ 2) ×
+        (phase ≡ 0 → action ≡ 0 → 0 < code → result ≡ 1) ×
+        (phase ≡ 1 → action ≡ 1 → code ≡ 0 → result ≡ 3) ×
+        (phase ≡ 1 → action ≡ 1 → 0 < code → result ≡ 2)
+    }
+{
+    if phase != action {
+        return 3;
+    }
+    if phase == 0 {
+        if code == 0 {
+            return 2;
+        }
+        return 1;
+    }
+    if code == 0 {
+        return 3;
+    }
+    2
+}
+
+/// Convert the nonempty terminal code directly into the expected slot.
+#[total]
+pub fn selected_slot(row: u32, capacity: u32, code: u32) -> u64
+    requires { (0 < code) × (code ≤ capacity) }
+    ensures {
+        (result + 1 ≡ row * capacity + code) ×
+        (row * capacity ≤ result) ×
+        (result < row * capacity + capacity)
+    }
+{
+    physical_slot(row, capacity, code - 1)
+}
+
+/// A copy from the rejected live range witnesses rollback. A slot
+/// outside that range is also forbidden, but has a distinct diagnosis.
+#[total]
+pub fn slot_in_draft(row: u32, capacity: u32, live: u32, slot: u64) -> bool
+    requires { (0 < live) × (live ≤ capacity) }
+    ensures {
+        (result ≡ true → (row * capacity ≤ slot) × (slot < row * capacity + live)) ×
+        (row * capacity ≤ slot → slot < row * capacity + live → result ≡ true)
+    }
+{
+    let base = wide_product(row, capacity);
+    if slot < base {
+        return false;
+    }
+    slot - base < (live as u64)
+}
+
+/// Commit a terminal code in the same round as its recorded producer.
+/// The only successful result is closed (2). All other inputs reject (3).
+#[total]
+pub fn commit_copy(
+    phase: u32, code: u32, row: u32, capacity: u32, live: u32,
+    owner: u32, actor: u32, current: u32, tag: u32, source: u32, slot: u64
+) -> u32
+    requires { (phase ≤ 2) × (0 < live) × (live ≤ capacity) }
+    ensures {
+        (2 ≤ result) × (result ≤ 3) ×
+        (result ≡ 2 → (phase ≡ 1) × (0 < code) × (code ≤ live) ×
+            (owner ≡ actor) × (current ≡ tag) × (current ≡ source) ×
+            (slot + 1 ≡ row * capacity + code)) ×
+        (phase ≡ 1 → 0 < code → code ≤ live → owner ≡ actor → current ≡ tag →
+            current ≡ source → slot + 1 ≡ row * capacity + code → result ≡ 2)
+    }
+{
+    if code == 0 {
+        return 3;
+    }
+    if code > live {
+        return 3;
+    }
+    if !round_action(owner, actor, current, tag, phase, 1) {
+        return 3;
+    }
+    if source != current {
+        return 3;
+    }
+    if slot != selected_slot(row, capacity, code) {
+        return 3;
+    }
+    advance_round(phase, 1, code)
+}
+/// Exact number of cached slots in a previously observed logical page.
+#[total]
+pub fn prefix_extent(length: u32, base: u32, size: u32) -> u32
+    requires { (base < length) × (0 < size) }
+    ensures {
+        (0 < result) × (result ≤ size) × (base + result ≤ length) ×
+        (base + size ≤ length → result ≡ size) ×
+        (length ≤ base + size → base + result ≡ length)
+    }
+{
+    let remaining = length - base;
+    if remaining < size {
+        return remaining;
+    }
+    size
+}
+
+/// A missing entry counts as a change even when old_page is zero.
+#[total]
+pub fn prefix_remap_total(prior_count: u32, old_page: u32, new_page: u32, present: u32) -> u64
+    requires { present ≤ 1 }
+    ensures {
+        (present ≡ 0 → result ≡ prior_count + 1) ×
+        (present ≡ 1 → old_page ≡ new_page → result ≡ prior_count) ×
+        (present ≡ 1 → eqb old_page new_page ≡ false → result ≡ prior_count + 1)
+    }
+{
+    if present == 0 {
+        return (prior_count as u64) + 1;
+    }
+    if old_page != new_page {
+        return (prior_count as u64) + 1;
+    }
+    prior_count as u64
+}
+
+/// Fold one half-open interval into the number of writes to [0, cached).
+#[total]
+pub fn prefix_hit_total(prior_count: u32, start: u32, stop: u32, cached: u32) -> u64
+    requires { start < stop }
+    ensures {
+        (cached ≤ start → result ≡ prior_count) ×
+        (start < cached → stop ≤ cached → start + result ≡ prior_count + stop) ×
+        (start < cached → cached < stop → start + result ≡ prior_count + cached)
+    }
+{
+    if start >= cached {
+        return prior_count as u64;
+    }
+    if stop <= cached {
+        return (prior_count as u64) + ((stop - start) as u64);
+    }
+    (prior_count as u64) + ((cached - start) as u64)
+}
+
+/// Compare write witnesses by batch step, then by original slot order.
+#[total]
+pub fn prefix_earlier(
+    prior_step: u32, prior_index: u32, candidate_step: u32, candidate_index: u32
+) -> bool
+    ensures {
+        (candidate_step < prior_step → result ≡ true) ×
+        (prior_step < candidate_step → result ≡ false) ×
+        (prior_step ≡ candidate_step → result ≡ ltb candidate_index prior_index)
+    }
+{
+    if candidate_step < prior_step {
+        return true;
+    }
+    if candidate_step > prior_step {
+        return false;
+    }
+    candidate_index < prior_index
+}
+/// Advance through a separately supplied schedule. Each step consumes
+/// precisely one planned record with its original index, step and width.
+/// The width counts writes, snapshot words, draft or accepted nodes.
+#[total]
+pub fn consume_record(
+    cursor: u32, total: u32, position: u32, planned_step: u32,
+    actual_step: u32, planned_width: u32, actual_width: u32
+) -> u32
+    ensures {
+        (result ≤ total) ×
+        (0 < result → (result ≡ cursor + 1) × (cursor ≡ position) ×
+            (planned_step ≡ actual_step) × (planned_width ≡ actual_width)) ×
+        (cursor < total → cursor ≡ position → planned_step ≡ actual_step →
+            planned_width ≡ actual_width → result ≡ cursor + 1)
+    }
+{
+    if cursor >= total {
+        return 0;
+    }
+    if cursor != position {
+        return 0;
+    }
+    if planned_step != actual_step {
+        return 0;
+    }
+    if planned_width != actual_width {
+        return 0;
+    }
+    cursor + 1
+}
+
+
+/// Return the first metadata issue. A first allocation establishes its
+/// epoch, while every other operation requires known state. Code 8 means
+/// missing history or an unrepresentable count and cannot authorize use.
+#[total]
+pub fn owner_issue(
+    action: u32, known: u32, tag: u32, current: u32,
+    refs: u32, member: u32, frozen: u32
+) -> u32
+    requires { (action ≤ 4) × (known ≤ 1) × (member ≤ 1) × (frozen ≤ 1) }
+    ensures {
+        (result ≤ 8) ×
+        (known ≡ 0 → action ≡ 0 → result ≡ 0) ×
+        (known ≡ 0 → 0 < action → result ≡ 8) ×
+        (known ≡ 1 → action ≡ 0 →
+            (current + 1 < tag → result ≡ 8) ×
+            (tag ≤ current + 1 → 0 < refs → result ≡ 1) ×
+            (refs ≡ 0 → tag ≤ current → result ≡ 2) ×
+            (refs ≡ 0 → tag ≡ current + 1 → result ≡ 0)) ×
+        (known ≡ 1 → 0 < action →
+            (tag < current → action ≡ 4 → result ≡ 3) ×
+            (tag < current → action < 4 → result ≡ 2) ×
+            (current < tag → result ≡ 8) ×
+            (tag ≡ current → refs ≡ 0 → result ≡ 4)) ×
+        (known ≡ 1 → tag ≡ current → 0 < refs →
+            (action ≡ 1 → member ≡ 1 → result ≡ 5) ×
+            (action ≡ 1 → member ≡ 0 → refs ≡ 4294967295 → result ≡ 8) ×
+            (action ≡ 1 → member ≡ 0 → refs < 4294967295 → result ≡ 0) ×
+            (1 < action → member ≡ 0 → result ≡ 6) ×
+            (1 < action → action < 4 → member ≡ 1 → result ≡ 0) ×
+            (action ≡ 4 → member ≡ 1 → 1 < refs → result ≡ 7) ×
+            (action ≡ 4 → member ≡ 1 → frozen ≡ 1 → result ≡ 7) ×
+            (action ≡ 4 → member ≡ 1 → refs ≡ 1 → frozen ≡ 0 → result ≡ 0))
+    }
+{
+    if known == 0 {
+        if action == 0 {
+            return 0;
+        }
+        return 8;
+    }
+    if action == 0 {
+        if (current as u64) + 1 < (tag as u64) {
+            return 8;
+        }
+        if refs != 0 {
+            return 1;
+        }
+        if tag <= current {
+            return 2;
+        }
+        return 0;
+    }
+    if tag < current {
+        if action == 4 {
+            return 3;
+        }
+        return 2;
+    }
+    if tag > current {
+        return 8;
+    }
+    if refs == 0 {
+        return 4;
+    }
+    if action == 1 {
+        if member == 1 {
+            return 5;
+        }
+        if refs == 4294967295 {
+            return 8;
+        }
+        return 0;
+    }
+    if member == 0 {
+        return 6;
+    }
+    if action == 4 {
+        if refs > 1 {
+            return 7;
+        }
+        if frozen == 1 {
+            return 7;
+        }
+    }
+    0
+}
+
+/// Source changes take precedence over failed destination copies of the
+/// same word. Each successful comparison consumes one expected value.
+#[total]
+pub fn cow_issue(before: u32, retained: u32, copied: u32) -> u32
+    ensures {
+        (result ≤ 2) ×
+        (eqb before retained ≡ false → result ≡ 1) ×
+        (before ≡ retained → eqb before copied ≡ false → result ≡ 2) ×
+        (before ≡ retained → before ≡ copied → result ≡ 0) ×
+        (result ≡ 0 → (before ≡ retained) × (before ≡ copied))
+    }
+{
+    if before != retained {
+        return 1;
+    }
+    if before != copied {
+        return 2;
+    }
+    0
+}
+
+/// Check the local conservation and sticky-sharing premises needed for
+/// induction. Link the separate outputs before carrying this state forward.
+#[total]
+pub fn owner_post(
+    action: u32, old_refs: u32, old_member: u32, old_frozen: u32,
+    refs: u32, member: u32, frozen: u32
+) -> bool
+    requires { (action ≤ 4) × (old_member ≤ 1) × (old_frozen ≤ 1) }
+    ensures {
+        (result ≡ true →
+            (old_refs + member ≡ refs + old_member) ×
+            (member ≤ refs) × (member ≤ 1) × (frozen ≤ 1) ×
+            (1 < refs → frozen ≡ 1) ×
+            (action ≡ 0 → frozen ≡ 0) ×
+            (action ≡ 1 → frozen ≡ 1) ×
+            (1 < action → frozen ≡ old_frozen) ×
+            (0 < action → old_frozen ≤ frozen)) ×
+        (old_refs + member ≡ refs + old_member →
+            member ≤ refs → member ≤ 1 → frozen ≤ 1 →
+            (1 < refs → frozen ≡ 1) →
+            (action ≡ 0 → frozen ≡ 0) →
+            (action ≡ 1 → frozen ≡ 1) →
+            (1 < action → frozen ≡ old_frozen) →
+            result ≡ true)
+    }
+{
+    if (old_refs as u64) + (member as u64) != (refs as u64) + (old_member as u64) {
+        return false;
+    }
+    if member > refs {
+        return false;
+    }
+    if member > 1 {
+        return false;
+    }
+    if frozen > 1 {
+        return false;
+    }
+    if refs > 1 {
+        if frozen == 0 {
+            return false;
+        }
+    }
+    if action < 2 {
+        return frozen == action;
+    }
+    frozen == old_frozen
+}
+
+/// Atomic publication of the two already-admitted page updates. The
+/// recorder supplies the protected extent, and verified counts whole
+/// words passing every required comparison, including earlier snapshots.
+#[total]
+pub fn detach_commit(
+    source: u32, target: u32, from_actor: u32, to_actor: u32,
+    old_refs: u32, left: u32, source_bit: u32, dest_refs: u32,
+    dest_bit: u32, dest_frozen: u32, words: u32, verified: u32
+) -> bool
+    ensures {
+        (result ≡ true →
+            (eqb source target ≡ false) × (from_actor ≡ to_actor) ×
+            (old_refs ≡ left + 1) × (old_refs ≡ left + dest_refs) ×
+            (source_bit ≡ 0) × (dest_refs ≡ 1) × (dest_bit ≡ 1) ×
+            (dest_frozen ≡ 0) × (0 < words) × (verified ≡ words)) ×
+        (eqb source target ≡ false → from_actor ≡ to_actor →
+            old_refs ≡ left + 1 → source_bit ≡ 0 → dest_refs ≡ 1 →
+            dest_bit ≡ 1 → dest_frozen ≡ 0 → 0 < words →
+            verified ≡ words → result ≡ true)
+    }
+{
+    if source == target {
+        return false;
+    }
+    if from_actor != to_actor {
+        return false;
+    }
+    if (old_refs as u64) != (left as u64) + 1 {
+        return false;
+    }
+    if source_bit != 0 {
+        return false;
+    }
+    if dest_refs != 1 {
+        return false;
+    }
+    if dest_bit != 1 {
+        return false;
+    }
+    if dest_frozen != 0 {
+        return false;
+    }
+    if words == 0 {
+        return false;
+    }
+    verified == words
+}
+/// Open only nonempty drafts in one fixed-width pool. For an unseen row
+/// use phase and previous tag zero. A reused row must be closed and newer.
+/// The u32-by-u32 base product cannot equal the rejection value u64::MAX.
+#[total]
+pub fn open_round(
+    known: u32, phase: u32, previous: u32, proposed: u32,
+    row: u32, pool_width: u32, width: u32, live: u32
+) -> u64
+    ensures {
+        (result < 18446744073709551615 →
+            (result ≡ row * width) × (width ≡ pool_width) ×
+            (0 < live) × (live ≤ width) × (known ≤ 1) ×
+            (known ≡ 0 → (phase ≡ 0) × (previous ≡ 0)) ×
+            (known ≡ 1 → (phase ≡ 2) × (previous < proposed))) ×
+        (width ≡ pool_width → 0 < live → live ≤ width →
+            known ≡ 0 → phase ≡ 0 → previous ≡ 0 → result ≡ row * width) ×
+        (width ≡ pool_width → 0 < live → live ≤ width →
+            known ≡ 1 → phase ≡ 2 → previous < proposed → result ≡ row * width)
+    }
+{
+    if width != pool_width {
+        return 18446744073709551615;
+    }
+    if live == 0 {
+        return 18446744073709551615;
+    }
+    if live > width {
+        return 18446744073709551615;
+    }
+    if known == 0 {
+        if phase != 0 {
+            return 18446744073709551615;
+        }
+        if previous != 0 {
+            return 18446744073709551615;
+        }
+        return wide_product(row, width);
+    }
+    if known != 1 {
+        return 18446744073709551615;
+    }
+    if phase != 2 {
+        return 18446744073709551615;
+    }
+    if !strictly_newer(previous, proposed) {
+        return 18446744073709551615;
+    }
+    wide_product(row, width)
+}
+
+/// Validate every parent, including nodes outside the accepted branch.
+/// A parent code of zero denotes a root, otherwise it names index code-1.
+#[total]
+pub fn draft_parent(live: u32, child: u32, parent_code: u32) -> bool
+    ensures {
+        (result ≡ true → (child < live) × (parent_code ≤ child)) ×
+        (child < live → parent_code ≤ child → result ≡ true)
+    }
+{
+    if child >= live {
+        return false;
+    }
+    parent_code <= child
+}
+
+/// At retirement a nonempty path has exactly one final copy and an
+/// increasing sequence of codes cannot contain more nodes than its end.
+#[total]
+pub fn finish_round(phase: u32, code: u32, accepted: u32, copies: u32) -> bool
+    ensures {
+        (result ≡ true → (phase ≡ 2) × (accepted ≤ code) ×
+            (accepted ≡ 0 → (code ≡ 0) × (copies ≡ 0)) ×
+            (0 < accepted → copies ≡ 1)) ×
+        (phase ≡ 2 → accepted ≡ 0 → code ≡ 0 → copies ≡ 0 → result ≡ true) ×
+        (phase ≡ 2 → 0 < accepted → accepted ≤ code → copies ≡ 1 → result ≡ true)
+    }
+{
+    if phase != 2 {
+        return false;
+    }
+    if accepted > code {
+        return false;
+    }
+    if accepted == 0 {
+        if code != 0 {
+            return false;
+        }
+        return copies == 0;
+    }
+    copies == 1
+}
+
+/// Codes 1..live identify exact candidate slots. Return zero for any other
+/// row and 2^32 for in-row padding. Subtract only after the lower bound.
+#[total]
+pub fn draft_location(row: u32, width: u32, live: u32, slot: u64) -> u64
+    requires { (0 < live) × (live ≤ width) }
+    ensures {
+        (result ≤ 4294967296) ×
+        (slot < row * width → result ≡ 0) ×
+        (row * width + width ≤ slot → result ≡ 0) ×
+        (row * width + live ≤ slot → slot < row * width + width → result ≡ 4294967296) ×
+        (row * width ≤ slot → slot < row * width + live →
+            (0 < result) × (result ≤ live) × (slot + 1 ≡ row * width + result))
+    }
+{
+    let base = wide_product(row, width);
+    if slot < base {
+        return 0;
+    }
+    let offset = slot - base;
+    if offset >= (width as u64) {
+        return 0;
+    }
+    if offset >= (live as u64) {
+        return 4294967296;
+    }
+    offset + 1
+}
+
+/// Fold an observed live code over the accepted path. A wrong address
+/// can name an earlier accepted node or an entirely discarded candidate.
+#[total]
+pub fn path_seen(prior: u32, code: u32, observed: u32) -> bool
+    requires { (prior ≤ 1) × (0 < code) × (0 < observed) }
+    ensures {
+        (prior ≡ 1 → result ≡ true) ×
+        (prior ≡ 0 → result ≡ eqb code observed)
+    }
+{
+    if prior == 1 {
+        return true;
+    }
+    code == observed
+}
+
+/// Carry the base returned by open_round into resolve (0), copy (1),
+/// retirement (2) and reuse (3). Reuse can change the owner. For all
+/// other actions an older tag takes precedence over an owner mismatch.
+/// Returns 0 for admission, 1 for a mismatched base, 2 for a stale tag,
+/// 3 for missing history, 4 for a wrong actor, 5/6 for repeated resolve
+/// or copy, and 7 for a copy after rejection. Only the latter needs
+/// copy_issue to distinguish a rolled-back candidate from another slot.
+#[total]
+pub fn round_issue(
+    base: u64, row: u32, width: u32, owner: u32, actor: u32,
+    current: u32, tag: u32, phase: u32, action: u32, code: u32
+) -> u32
+    requires { (0 < width) × (phase ≤ 2) × (action ≤ 3) }
+    ensures {
+        (result ≤ 7) ×
+        (eqb base (row * width) ≡ false → result ≡ 1) ×
+        (result ≡ 0 → (base ≡ row * width) ×
+            (action < 3 → (owner ≡ actor) × (current ≡ tag) × (phase ≡ action)) ×
+            (action ≡ 1 → 0 < code) ×
+            (action ≡ 3 → (current < tag) × (phase ≡ 2))) ×
+        (base ≡ row * width → action ≡ 3 →
+            (tag ≤ current → result ≡ 2) ×
+            (current < tag → phase < 2 → result ≡ 3) ×
+            (current < tag → phase ≡ 2 → result ≡ 0)) ×
+        (base ≡ row * width → action < 3 →
+            (tag < current → result ≡ 2) ×
+            (current < tag → result ≡ 3) ×
+            (current ≡ tag → eqb owner actor ≡ false → result ≡ 4)) ×
+        (base ≡ row * width → current ≡ tag → owner ≡ actor →
+            (action ≡ 0 → phase ≡ 0 → result ≡ 0) ×
+            (action ≡ 0 → 0 < phase → result ≡ 5) ×
+            (action ≡ 1 → phase ≡ 0 → result ≡ 3) ×
+            (action ≡ 1 → phase ≡ 1 → code ≡ 0 → result ≡ 3) ×
+            (action ≡ 1 → phase ≡ 1 → 0 < code → result ≡ 0) ×
+            (action ≡ 1 → phase ≡ 2 → 0 < code → result ≡ 6) ×
+            (action ≡ 1 → phase ≡ 2 → code ≡ 0 → result ≡ 7) ×
+            (action ≡ 2 → phase < 2 → result ≡ 3) ×
+            (action ≡ 2 → phase ≡ 2 → result ≡ 0))
+    }
+{
+    if base != wide_product(row, width) {
+        return 1;
+    }
+    if action == 3 {
+        if tag <= current {
+            return 2;
+        }
+        if phase != 2 {
+            return 3;
+        }
+        return 0;
+    }
+    if tag < current {
+        return 2;
+    }
+    if tag > current {
+        return 3;
+    }
+    if owner != actor {
+        return 4;
+    }
+    if action == 0 {
+        if phase != 0 {
+            return 5;
+        }
+        return 0;
+    }
+    if action == 2 {
+        if phase != 2 {
+            return 3;
+        }
+        return 0;
+    }
+    if phase == 2 {
+        if code == 0 {
+            return 7;
+        }
+        return 6;
+    }
+    if phase == 0 {
+        return 3;
+    }
+    if code == 0 {
+        return 3;
+    }
+    0
+}
+
+/// An out-of-range child (1) cannot be used to look up a parent.
+/// A live child on the wrong branch yields a path error (2).
+#[total]
+pub fn edge_issue(live: u32, child: u32, parent_code: u32, previous_code: u32) -> u32
+    ensures {
+        (result ≤ 2) ×
+        (live ≤ child → result ≡ 1) ×
+        (child < live → child < parent_code → result ≡ 2) ×
+        (child < live → eqb parent_code previous_code ≡ false → result ≡ 2) ×
+        (child < live → parent_code ≤ child → parent_code ≡ previous_code → result ≡ 0) ×
+        (result ≡ 0 → (child < live) × (parent_code ≤ child) × (parent_code ≡ previous_code))
+    }
+{
+    if child >= live {
+        return 1;
+    }
+    if parent_code > child {
+        return 2;
+    }
+    if parent_code != previous_code {
+        return 2;
+    }
+    0
+}
+
+/// Use draft_location and the path_seen fold. Empty acceptance admits no
+/// copies. For nonempty paths, any address error precedes producer checks.
+/// 0 success, 1 wrong row, 2 padding, 3 earlier accepted slot, 4 rollback,
+/// 5 unexpected copy, 6 missing tag, 7 stale source, 8 future source.
+#[total]
+pub fn copy_issue(
+    code: u32, observed: u64, seen: u32, current: u32, known: u32, source: u32
+) -> u32
+    requires { (observed ≤ 4294967296) × (seen ≤ 1) × (known ≤ 1) }
+    ensures {
+        (result ≤ 8) ×
+        (result ≡ 0 → (0 < code) × (observed ≡ code) × (known ≡ 1) × (current ≡ source)) ×
+        (code ≡ 0 →
+            (observed ≡ 0 → result ≡ 5) ×
+            (observed ≡ 4294967296 → result ≡ 5) ×
+            (0 < observed → observed < 4294967296 → result ≡ 4)) ×
+        (0 < code →
+            (observed ≡ 0 → result ≡ 1) ×
+            (observed ≡ 4294967296 → result ≡ 2)) ×
+        (0 < code → 0 < observed → observed < 4294967296 → eqb observed code ≡ false →
+            (seen ≡ 1 → result ≡ 3) ×
+            (seen ≡ 0 → result ≡ 4)) ×
+        (0 < code → observed ≡ code →
+            (known ≡ 0 → result ≡ 6) ×
+            (known ≡ 1 → source < current → result ≡ 7) ×
+            (known ≡ 1 → current < source → result ≡ 8) ×
+            (known ≡ 1 → current ≡ source → result ≡ 0))
+    }
+{
+    if code == 0 {
+        if observed == 0 {
+            return 5;
+        }
+        if observed == 4294967296 {
+            return 5;
+        }
+        return 4;
+    }
+    if observed == 0 {
+        return 1;
+    }
+    if observed == 4294967296 {
+        return 2;
+    }
+    if observed != (code as u64) {
+        if seen == 1 {
+            return 3;
+        }
+        return 4;
+    }
+    if known == 0 {
+        return 6;
+    }
+    if source < current {
+        return 7;
+    }
+    if source > current {
+        return 8;
+    }
+    0
+}
+/// Fold a row's cached part into the maximum protected offset for this
+/// physical page. Distinct rows can refer to the same physical page.
+#[total]
+pub fn prefix_protected(prior: u32, prefix: u32, logical: u32, size: u32) -> u32
+    requires { (0 < size) × (prior ≤ size) }
+    ensures {
+        (prior ≤ result) × (result ≤ size) ×
+        (prefix ≤ logical * size + prior → result ≡ prior) ×
+        (logical * size + prior < prefix → prefix ≤ logical * size + size →
+            logical * size + result ≡ prefix) ×
+        (logical * size + size ≤ prefix → result ≡ size)
+    }
+{
+    let base = wide_product(logical, size);
+    if base >= (prefix as u64) {
+        return prior;
+    }
+    let current = prefix_extent(prefix, base as u32, size);
+    if current <= prior {
+        return prior;
+    }
+    current
+}
+
+/// Join both halves of a slot lookup at the same in-page offset. A
+/// correct address still fails if another row protects that offset.
+#[total]
+pub fn prefix_mapped(
+    position: u32, start: u32, end: u32, logical: u32, size: u32,
+    offset: u32, page: u32, blocks: u32, protected: u32, slot: u64
+) -> bool
+    ensures {
+        (result ≡ true →
+            (start ≤ position) × (position < end) ×
+            (position ≡ logical * size + offset) ×
+            (protected ≤ offset) × (offset < size) ×
+            (page < blocks) × (slot < blocks * size) ×
+            (slot ≡ page * size + offset)) ×
+        (start ≤ position → position < end → position ≡ logical * size + offset →
+            protected ≤ offset → offset < size → page < blocks →
+            slot < blocks * size → slot ≡ page * size + offset → result ≡ true)
+    }
+{
+    if position < start {
+        return false;
+    }
+    if position >= end {
+        return false;
+    }
+    if offset < protected {
+        return false;
+    }
+    if offset >= size {
+        return false;
+    }
+    if page >= blocks {
+        return false;
+    }
+    if slot >= wide_product(blocks, size) {
+        return false;
+    }
+    if physical_slot(logical, size, offset) != (position as u64) {
+        return false;
+    }
+    slot == physical_slot(page, size, offset)
+}
+
+/// Adjacent entries of the sorted physical write multiset must be
+/// strictly increasing. The caller must include every occurrence.
+#[total]
+pub fn prefix_ordered(prior: u64, next: u64) -> bool
+    ensures { result ≡ ltb prior next }
+{
+    prior < next
+}
+
+/// The first applicable finding wins, including simultaneous failures.
+/// The batch checker already established prefix <= length and step order.
+#[total]
+pub fn prefix_diagnosis(old_length: u32, prefix: u32, remaps: u32, hits: u32) -> u32
+    ensures {
+        (eqb old_length prefix ≡ false → result ≡ 1) ×
+        (old_length ≡ prefix → 0 < remaps → result ≡ 2) ×
+        (old_length ≡ prefix → remaps ≡ 0 → 0 < hits → result ≡ 3) ×
+        (old_length ≡ prefix → remaps ≡ 0 → hits ≡ 0 → result ≡ 0)
+    }
+{
+    if old_length != prefix {
+        return 1;
+    }
+    if remaps > 0 {
+        return 2;
+    }
+    if hits > 0 {
+        return 3;
+    }
+    0
+}
+/// Extend a packed batch without confusing equal aggregate widths with
+/// equal per-request slices. The sentinel 2^32 can never be a cursor.
+#[total]
+pub fn planned_row(
+    prior: u32, owner: u32, actor: u32, start: u32, end: u32,
+    observed_start: u32, observed_end: u32
+) -> u64
+    ensures {
+        (result ≤ 4294967296) ×
+        (result < 4294967296 → (owner ≡ actor) × (start ≡ observed_start) ×
+            (end ≡ observed_end) × (start ≤ end) × (prior ≤ result) ×
+            (result + start ≡ prior + end)) ×
+        (owner ≡ actor → start ≡ observed_start → end ≡ observed_end →
+            start ≤ end → prior + end < 4294967296 + start →
+            result + start ≡ prior + end)
+    }
+{
+    if owner != actor {
+        return 4294967296;
+    }
+    if start != observed_start {
+        return 4294967296;
+    }
+    if end != observed_end {
+        return 4294967296;
+    }
+    if start > end {
+        return 4294967296;
+    }
+    let next = (prior as u64) + ((end - start) as u64);
+    if next >= 4294967296 {
+        return 4294967296;
+    }
+    next
+}
+
+/// A prefix capture describes a single fixed pool across consecutive steps.
+/// Lifecycle and speculation logs can contain several events in one step.
+#[total]
+pub fn event_order(previous: u32, current: u32, consecutive: u32) -> bool
+    requires { consecutive ≤ 1 }
+    ensures {
+        (result ≡ true → (previous ≤ current) ×
+            (consecutive ≡ 1 → previous + 1 ≡ current)) ×
+        (consecutive ≡ 0 → previous ≤ current → result ≡ true) ×
+        (consecutive ≡ 1 → previous + 1 ≡ current → result ≡ true)
+    }
+{
+    if consecutive == 1 {
+        return (previous as u64) + 1 == (current as u64);
+    }
+    previous <= current
+}
+
+/// Before consulting cell comparisons, require a nonempty copy with the
+/// planned number of words in all three separately recorded snapshots.
+#[total]
+pub fn snapshot_extent(
+    planned: u32, declared: u32, initial: u32, retained: u32, copied: u32
+) -> bool
+    ensures {
+        (result ≡ true → (0 < planned) × (planned ≡ declared) ×
+            (planned ≡ initial) × (planned ≡ retained) × (planned ≡ copied)) ×
+        (0 < planned → planned ≡ declared → planned ≡ initial →
+            planned ≡ retained → planned ≡ copied → result ≡ true)
+    }
+{
+    if planned == 0 {
+        return false;
+    }
+    if planned != declared {
+        return false;
+    }
+    if planned != initial {
+        return false;
+    }
+    if planned != retained {
+        return false;
+    }
+    planned == copied
+}
+/// The entire live rectangle fits if its last row's exclusive end fits.
+/// Strides, widths and storage all count elements from the view origin.
+#[total]
+pub fn layout_inside(rows: u32, active: u32, pitch: u32, storage: u64) -> bool
+    requires { (0 < rows) × (0 < active) × (0 < pitch) }
+    ensures {
+        (result ≡ true → (rows - 1) * pitch + active ≤ storage) ×
+        ((rows - 1) * pitch + active ≤ storage → result ≡ true)
+    }
+{
+    let start = wide_product(rows - 1, pitch);
+    start + (active as u64) <= storage
+}
+
+/// Return the greatest row index whose product fits the selected signed
+/// width. Only the product, not the following column addition, is narrowed.
+#[total]
+pub fn layout_last_safe(pitch: u32, bits: u32) -> u64
+    requires { (0 < pitch) × ((bits ≡ 32) ⊎ (bits ≡ 64)) }
+    ensures {
+        (bits ≡ 32 → result ≡ 2147483647 / pitch) ×
+        (bits ≡ 64 → result ≡ 9223372036854775807 / pitch)
+    }
+{
+    let divisor = pitch as u64;
+    if bits == 32 {
+        return 2147483647 / divisor;
+    }
+    9223372036854775807 / divisor
+}
+
+/// Zero denotes a clean view since row zero always agrees. Different
+/// pitches disagree at row one. Otherwise identify the first overflow.
+#[total]
+pub fn layout_first(rows: u32, stride: u32, pitch: u32, bits: u32) -> u32
+    requires {
+        (0 < rows) × (0 < stride) × (0 < pitch) ×
+        ((bits ≡ 32) ⊎ (bits ≡ 64))
+    }
+    ensures {
+        (result < rows) ×
+        (rows ≡ 1 → result ≡ 0) ×
+        (1 < rows → eqb stride pitch ≡ false → result ≡ 1) ×
+        (stride ≡ pitch → bits ≡ 32 → rows - 1 ≤ 2147483647 / pitch → result ≡ 0) ×
+        (stride ≡ pitch → bits ≡ 32 → 2147483647 / pitch < rows - 1 →
+            result ≡ 2147483647 / pitch + 1) ×
+        (stride ≡ pitch → bits ≡ 64 → rows - 1 ≤ 9223372036854775807 / pitch → result ≡ 0) ×
+        (stride ≡ pitch → bits ≡ 64 → 9223372036854775807 / pitch < rows - 1 →
+            result ≡ 9223372036854775807 / pitch + 1)
+    }
+{
+    if rows == 1 {
+        return 0;
+    }
+    if stride != pitch {
+        return 1;
+    }
+    let safe = layout_last_safe(pitch, bits);
+    if safe >= ((rows - 1) as u64) {
+        return 0;
+    }
+    (safe as u32) + 1
+}
+
+/// Classify the earliest failing coordinate, using products independently
+/// of layout_first's quotient. Overflow takes precedence at the same row.
+/// Codes: 0 clean, 1 layout, 2 bounds, 3 overflow.
+#[total]
+pub fn layout_kind(rows: u32, stride: u32, pitch: u32, bits: u32, storage: u64) -> u32
+    requires {
+        (0 < rows) × (0 < stride) × (0 < pitch) ×
+        ((bits ≡ 32) ⊎ (bits ≡ 64))
+    }
+    ensures {
+        (rows ≡ 1 → result ≡ 0) ×
+        (stride ≡ pitch → bits ≡ 32 → (rows - 1) * pitch < 2147483648 → result ≡ 0) ×
+        (stride ≡ pitch → bits ≡ 32 → 2147483648 ≤ (rows - 1) * pitch → result ≡ 3) ×
+        (stride ≡ pitch → bits ≡ 64 → (rows - 1) * pitch < 9223372036854775808 → result ≡ 0) ×
+        (stride ≡ pitch → bits ≡ 64 → 9223372036854775808 ≤ (rows - 1) * pitch → result ≡ 3) ×
+        (1 < rows → eqb stride pitch ≡ false → bits ≡ 32 → 2147483648 ≤ pitch → result ≡ 3) ×
+        (1 < rows → eqb stride pitch ≡ false → bits ≡ 32 → pitch < 2147483648 →
+            pitch < storage → result ≡ 1) ×
+        (1 < rows → eqb stride pitch ≡ false → bits ≡ 32 → pitch < 2147483648 →
+            storage ≤ pitch → result ≡ 2) ×
+        (1 < rows → eqb stride pitch ≡ false → bits ≡ 64 → pitch < storage → result ≡ 1) ×
+        (1 < rows → eqb stride pitch ≡ false → bits ≡ 64 → storage ≤ pitch → result ≡ 2)
+    }
+{
+    if rows == 1 {
+        return 0;
+    }
+    if stride != pitch {
+        if !product_fits(pitch as u64, bits) {
+            return 3;
+        }
+        if (pitch as u64) >= storage {
+            return 2;
+        }
+        return 1;
+    }
+    if product_fits(wide_product(rows - 1, pitch), bits) {
+        return 0;
+    }
+    3
+}
+
+/// Independently check the proposed first overflowing row against its
+/// immediate predecessor without dividing or simulating a wrapped index.
+#[total]
+pub fn layout_boundary(pitch: u32, bits: u32, first: u32) -> bool
+    requires { (0 < pitch) × (0 < first) × ((bits ≡ 32) ⊎ (bits ≡ 64)) }
+    ensures {
+        (bits ≡ 32 → result ≡ true →
+            ((first - 1) * pitch < 2147483648) × (2147483648 ≤ first * pitch)) ×
+        (bits ≡ 32 → (first - 1) * pitch < 2147483648 → 2147483648 ≤ first * pitch →
+            result ≡ true) ×
+        (bits ≡ 64 → result ≡ true →
+            ((first - 1) * pitch < 9223372036854775808) × (9223372036854775808 ≤ first * pitch)) ×
+        (bits ≡ 64 → (first - 1) * pitch < 9223372036854775808 → 9223372036854775808 ≤ first * pitch →
+            result ≡ true)
+    }
+{
+    if !product_fits(wide_product(first - 1, pitch), bits) {
+        return false;
+    }
+    !product_fits(wide_product(first, pitch), bits)
+}
+
+/// A ticket ID starts unseen (0), is issued once (1), and reaches
+/// exactly one terminal state, complete (2) or cancelled (3). Values
+/// above three are rejection codes. The caller looks up by ticket ID.
+#[total]
+pub fn ticket_step(
+    phase: u32, action: u32, owner: u32, actor: u32,
+    page: u32, block: u32, issued_tag: u32, tag: u32
+) -> u32
+    requires { (phase ≤ 3) × (0 < action) × (action ≤ 3) }
+    ensures {
+        (0 < result) × (result ≤ 12) ×
+        (result ≤ 3 → result ≡ action) ×
+        (result ≡ 1 → phase ≡ 0) ×
+        (1 < result → result ≤ 3 →
+            (phase ≡ 1) × (owner ≡ actor) × (page ≡ block) × (issued_tag ≡ tag)) ×
+        (action ≡ 1 → phase ≡ 0 → result ≡ 1) ×
+        (action ≡ 1 → 0 < phase → result ≡ 4) ×
+        (1 < action → phase ≡ 0 → result ≡ 5) ×
+        (1 < action → 0 < phase →
+            eqb owner actor ≡ false → result ≡ 6) ×
+        (1 < action → 0 < phase → owner ≡ actor →
+            eqb page block ≡ false → result ≡ 7) ×
+        (1 < action → 0 < phase → owner ≡ actor → page ≡ block →
+            eqb issued_tag tag ≡ false → result ≡ 8) ×
+        (1 < action → owner ≡ actor → page ≡ block → issued_tag ≡ tag →
+            (phase ≡ 1 → result ≡ action) ×
+            (phase ≡ 2 → action ≡ 2 → result ≡ 9) ×
+            (phase ≡ 2 → action ≡ 3 → result ≡ 10) ×
+            (phase ≡ 3 → action ≡ 2 → result ≡ 11) ×
+            (phase ≡ 3 → action ≡ 3 → result ≡ 12))
+    }
+{
+    if action == 1 {
+        if phase != 0 {
+            return 4;
+        }
+        return 1;
+    }
+    if phase == 0 {
+        return 5;
+    }
+    if owner != actor {
+        return 6;
+    }
+    if page != block {
+        return 7;
+    }
+    if issued_tag != tag {
+        return 8;
+    }
+    if phase == 2 {
+        if action == 2 {
+            return 9;
+        }
+        return 10;
+    }
+    if phase == 3 {
+        if action == 2 {
+            return 11;
+        }
+        return 12;
+    }
+    action
+}
+
+/// Apply an admitted action to a page or pool count. Widening before
+/// increment leaves the same out-of-range sentinel for either boundary.
+#[total]
+pub fn ticket_count(action: u32, pending: u32) -> u64
+    requires { (0 < action) × (action ≤ 3) }
+    ensures {
+        (result ≤ 4294967296) ×
+        (action ≡ 1 → result ≡ pending + 1) ×
+        (1 < action → pending ≡ 0 → result ≡ 4294967296) ×
+        (1 < action → 0 < pending → result + 1 ≡ pending) ×
+        (result < 4294967296 → 1 < action → 0 < pending)
+    }
+{
+    if action == 1 {
+        return (pending as u64) + 1;
+    }
+    if pending == 0 {
+        return 4294967296;
+    }
+    (pending as u64) - 1
+}
+
+/// Protect both pages of a detach. For a single-page operation the
+/// destination count is zero. Also require zero outstanding writes
+/// when closing the entire pool.
+#[total]
+pub fn ticket_fence(source_pending: u32, target_pending: u32) -> u32
+    ensures {
+        (result ≤ 2) ×
+        (result ≡ 0 → (source_pending ≡ 0) × (target_pending ≡ 0)) ×
+        (source_pending ≡ 0 → target_pending ≡ 0 → result ≡ 0) ×
+        (0 < source_pending → result ≡ 1) ×
+        (source_pending ≡ 0 → 0 < target_pending → result ≡ 2)
+    }
+{
+    if source_pending != 0 {
+        return 1;
+    }
+    if target_pending != 0 {
+        return 2;
+    }
+    0
+}
+
+/// Bind every ticket event to a plan in the original ordered recording.
+/// A new plan names its own position. An admitted callback must name the
+/// same ID at a strictly earlier position, even within one scheduler step.
+#[total]
+pub fn ticket_link(
+    phase: u32, action: u32, ticket: u32, issued_ticket: u32,
+    event_index: u32, issued_index: u32
+) -> u64
+    requires { (phase ≤ 3) × (0 < action) × (action ≤ 3) }
+    ensures {
+        (result ≤ 4294967296) ×
+        (result < 4294967296 →
+            (ticket ≡ issued_ticket) × (result ≡ issued_index) ×
+            (action ≡ 1 → (phase ≡ 0) × (event_index ≡ issued_index)) ×
+            (1 < action → (phase ≡ 1) × (issued_index < event_index))) ×
+        (ticket ≡ issued_ticket → action ≡ 1 → phase ≡ 0 →
+            event_index ≡ issued_index → result ≡ issued_index) ×
+        (ticket ≡ issued_ticket → 1 < action → phase ≡ 1 →
+            issued_index < event_index → result ≡ issued_index)
+    }
+{
+    if ticket != issued_ticket {
+        return 4294967296;
+    }
+    if action == 1 {
+        if phase != 0 {
+            return 4294967296;
+        }
+        if event_index != issued_index {
+            return 4294967296;
+        }
+        return issued_index as u64;
+    }
+    if phase != 1 {
+        return 4294967296;
+    }
+    if issued_index >= event_index {
+        return 4294967296;
+    }
+    issued_index as u64
+}

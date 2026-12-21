@@ -42,6 +42,16 @@ packages = ["src/triton_guard"]
 [tool.hatch.build.targets.wheel.force-include]
 "LICENSE" = "triton_guard/_license.txt"
 "examples/prefix-overwrite.jsonl" = "triton_guard/_prefix-overwrite.jsonl"
+"examples/prefix-model.jsonl" = "triton_guard/_examples/prefix-model.jsonl"
+"examples/prefix-model-bad.jsonl" = "triton_guard/_examples/prefix-model-bad.jsonl"
+"examples/ownership-model.jsonl" = "triton_guard/_examples/ownership-model.jsonl"
+"examples/ownership-model-fault.jsonl" = "triton_guard/_examples/ownership-model-fault.jsonl"
+"examples/speculation-model.jsonl" = "triton_guard/_examples/speculation-model.jsonl"
+"examples/speculation-model-path.jsonl" = "triton_guard/_examples/speculation-model-path.jsonl"
+"examples/rollback.jsonl" = "triton_guard/_examples/rollback.jsonl"
+"examples/tickets.jsonl" = "triton_guard/_examples/tickets.jsonl"
+"examples/tickets-duplicate.jsonl" = "triton_guard/_examples/tickets-duplicate.jsonl"
+"examples/tickets-reuse.jsonl" = "triton_guard/_examples/tickets-reuse.jsonl"
 "docs/results/vllm-short" = "triton_guard/_runs/short"
 "docs/results/vllm-boundary" = "triton_guard/_runs/boundary"
 

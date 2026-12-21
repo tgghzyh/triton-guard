@@ -190,7 +190,29 @@ def _invoke(tool: str | Path, args: list[str], work: Path) -> tuple[int, str]:
         )
     except subprocess.TimeoutExpired as exc:
         raise ValueError(f"{path.name} timed out") from exc
-    return run.returncode, run.stdout.strip()
+    # Permit a single final line break. Extra whitespace, diagnostics or
+    # empty records cannot stand in for any part of the checker protocol.
+    return run.returncode, run.stdout.removesuffix("\n")
+
+
+def _check_antt(antt: str | Path, work: Path) -> tuple[bool, int]:
+    # Our templates declare exactly the Equal abbreviation and one
+    # public declaration per goal. Count the regenerated source only.
+    source = (work / _SOURCE).read_text(encoding="utf-8")
+    count = len(re.findall(r"^(?:abbrev )?pub ", source, re.MULTILINE))
+    code, output = _invoke(antt, ["check", "--no-cache", "src/Lib.antt"], work)
+    # The pinned single-file checker emits one summary and an optional
+    # note about native arithmetic. Never accept a partial success.
+    return not (
+        code
+        or count < 2
+        or not re.fullmatch(
+            rf"src/Lib\.antt: {count} declaration\(s\) admitted, 0 rejected, 0 with holes"
+            r'(?:; native code enabled \(nat: "native-extensions" in the project file\):'
+            r" it answered in the checks of [0-9]+ of the kernel item\(s\) this session admitted)?",
+            output,
+        )
+    ), code
 
 
 def _matches_source(work: Path, against: str | Path) -> bool:
@@ -253,23 +275,8 @@ def verify_proof(
         a = r = "not_run"
         errors = []
         if antt is not None:
-            # Our templates declare exactly the Equal abbreviation and one
-            # public declaration per goal. Count the regenerated source only.
-            source = (work / _SOURCE).read_text(encoding="utf-8")
-            count = len(re.findall(r"^(?:abbrev )?pub ", source, re.MULTILINE))
-            code, output = _invoke(antt, ["check", "--no-cache", "src/Lib.antt"], work)
-            # The pinned single-file checker emits one summary and an optional
-            # note about native arithmetic. Never accept a partial success.
-            if (
-                code
-                or count < 2
-                or not re.fullmatch(
-                    rf"src/Lib\.antt: {count} declaration\(s\) admitted, 0 rejected, 0 with holes"
-                    r'(?:; native code enabled \(nat: "native-extensions" in the project file\):'
-                    r" it answered in the checks of [0-9]+ of the kernel item\(s\) this session admitted)?",
-                    output,
-                )
-            ):
+            passed, code = _check_antt(antt, work)
+            if not passed:
                 a = "failed"
                 errors.append(f"AnTT did not confirm all goals (exit {code})")
             else:

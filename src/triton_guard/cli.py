@@ -6,6 +6,7 @@ import argparse
 import json
 import sys
 from collections.abc import Callable, Iterator
+from dataclasses import asdict
 from importlib import resources
 from pathlib import Path
 from typing import Any
@@ -15,15 +16,30 @@ from .certificates import export_certificates
 from .continuity import check_continuity
 from .inspection import TRACE_CHECKERS, inspect_trace
 from .layout import check_layout
+from .layout_proof import verify_layout
 from .paged import check_paged_kv
 from .perf import compare_performance
 from .proof import export_proof, verify_proof
+from .proof_suite import MODELS, check_proof, prove_trace
 from .repro import minimize
 from .run import audit_run
 from .speculative import check_speculative
 from .trace import read_events
 from .trace import unique_fields as _unique_fields
 from .verify import verify_bundle
+
+_SAMPLES = {
+    "prefix": "prefix-model",
+    "prefix-overwrite": "prefix-model-bad",
+    "ownership": "ownership-model",
+    "copy-mismatch": "ownership-model-fault",
+    "speculation": "speculation-model",
+    "invalid-path": "speculation-model-path",
+    "stale-source": "rollback",
+    "tickets": "tickets",
+    "duplicate-complete": "tickets-duplicate",
+    "pending-write": "tickets-reuse",
+}
 
 
 def _cases() -> list[dict[str, Any]]:
@@ -65,11 +81,21 @@ def _demo(args: argparse.Namespace) -> int:
 
 
 def _check(params: dict[str, Any], as_json: bool) -> int:
-    result = check_layout(**params)
+    rattle = params.pop("rattle", None)
+    result = (
+        check_layout(**params)
+        if rattle is None
+        else verify_layout(**params, rattle=rattle)
+    )
     if as_json:
-        print(json.dumps(result.as_dict()))
+        data = result.as_dict()
+        if rattle is not None:
+            data["rattle"] = "passed"
+        print(json.dumps(data))
     else:
         print(result)
+        if rattle is not None:
+            print("Rattle replay matched the layout finding.")
         bounds = "inside" if result.all_in_bounds else "outside"
         print(f"Exact offsets: {bounds} the {result.storage}-element storage")
         if not result.product_fits:
@@ -230,6 +256,11 @@ def main(argv: list[str] | None = None) -> int:
     check.add_argument(
         "--storage", type=int, help="Elements available from the view origin"
     )
+    check.add_argument(
+        "--rattle",
+        type=Path,
+        help="Replay with a trusted Rattle driver at this absolute path",
+    )
     check.add_argument("--json", action="store_true")
     checks: dict[str, tuple[Callable[..., Any], str]] = {
         "batch": (check_layout, "Check row layouts"),
@@ -277,6 +308,52 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Require the original recording, AnTT proofs and compiled Rattle decisions",
     )
+    sample = commands.add_parser(
+        "sample", help="Copy a bundled trace to a new JSONL file"
+    )
+    sample.add_argument("name", choices=tuple(_SAMPLES))
+    sample.add_argument("--out", type=Path, required=True)
+    prove = commands.add_parser(
+        "prove",
+        help="Export a trace certificate for a clean run or the first violation",
+    )
+    prove.add_argument("recording", type=Path)
+    prove.add_argument("--model", choices=tuple(MODELS), required=True)
+    prove.add_argument("--out", type=Path, required=True)
+    prove.add_argument("--json", action="store_true")
+    gate = commands.add_parser(
+        "check-proof", help="Rebuild a trace certificate and check the expected outcome"
+    )
+    gate.add_argument("directory", type=Path)
+    gate.add_argument(
+        "--against",
+        type=Path,
+        required=True,
+        help="Independent original JSONL recording",
+    )
+    gate.add_argument(
+        "--model", choices=tuple(MODELS), help="Pin the model used for verification"
+    )
+    gate.add_argument("--expect", default="ok", help="Required outcome, default ok")
+    gate.add_argument(
+        "--antt", type=Path, help="Absolute path to the trusted AnTT tool"
+    )
+    gate.add_argument(
+        "--rattle", type=Path, help="Absolute path to the trusted Rattle replay driver"
+    )
+    gate.add_argument(
+        "--require-formal",
+        action="store_true",
+        help="Fail unless both tools run and pass",
+    )
+    gate.add_argument("--json", action="store_true")
+    for command_parser in (prove, gate):
+        command_parser.add_argument(
+            "--coverage", type=Path, help="Independent scheduler plan in JSON Lines"
+        )
+    gate.add_argument(
+        "--require-coverage", action="store_true", help="Fail without a coverage plan"
+    )
     perf = commands.add_parser(
         "perf", help="Compare paired inference measurements or CPU layout reports"
     )
@@ -304,6 +381,42 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "demo":
             return _demo(args)
+        if args.command == "sample":
+            package = Path(__file__).resolve().parent
+            filename = _SAMPLES[args.name] + ".jsonl"
+            path = package / "_examples" / filename
+            if not path.exists() and package.parent.name == "src":
+                path = package.parent.parent / "examples" / filename
+            data = path.read_bytes()
+            with args.out.open("xb") as stream:
+                stream.write(data)
+            print(f"Wrote {args.name} to {args.out}")
+            return 0
+        if args.command == "prove":
+            evidence = prove_trace(
+                args.recording, args.out, model=args.model, coverage=args.coverage
+            )
+            print(
+                json.dumps(asdict(evidence))
+                if args.json
+                else f"{evidence.model}  {evidence.kind}  {evidence.detail}\n"
+                f"{evidence.decisions} ordered decisions and {evidence.claims} claims exported to {args.out}. Checks pending."
+            )
+            return 0
+        if args.command == "check-proof":
+            verified = check_proof(
+                args.directory,
+                against=args.against,
+                model=args.model,
+                expect=args.expect,
+                antt=args.antt,
+                rattle=args.rattle,
+                require_formal=args.require_formal,
+                coverage=args.coverage,
+                require_coverage=args.require_coverage,
+            )
+            print(json.dumps(verified.as_dict()) if args.json else verified)
+            return int(not verified.ok)
         if args.command == "verify-proof":
             if args.require_formal and not (args.against and args.antt and args.rattle):
                 parser.error("--require-formal needs --against, --antt and --rattle")

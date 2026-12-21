@@ -5,8 +5,12 @@ traces. It uses Python 3.10 or later and Bash. It reads local files and
 writes the counts for each check to the job summary. It needs no GPU,
 network service or package installation.
 
-For proof-based regression tests see [AnTT and Rattle checks](proof-ci.md).
-The composite action runs replay checks only.
+For [trace proof gates](trace-proofs.md), run `triton-guard check-proof`
+as a separate step with the original capture and a pinned model. Use
+`--require-formal` when both tools must pass. Use
+`--coverage scheduler.jsonl --require-coverage` to also require an
+[independent plan](trace-proofs.md#check-an-independent-schedule). The composite action runs
+replay checks only. See [AnTT automation](proof-ci.md).
 
 ## Try it in this checkout
 

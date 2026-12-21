@@ -1,0 +1,5 @@
+{"step": 0, "op": "alloc", "request": "r0", "block": 5, "generation": 1}
+{"step": 0, "op": "alloc", "request": "r1", "block": 2, "generation": 1}
+{"step": 1, "op": "release", "request": "r1", "block": 2, "generation": 1}
+{"step": 1, "op": "share", "request": "r2", "block": 5, "generation": 1}
+{"step": 2, "op": "detach", "request": "r2", "block": 5, "generation": 1, "target": 2, "target_generation": 2, "words": 2, "before": [41, 42], "retained": [41, 42], "copied": [41, 42]}

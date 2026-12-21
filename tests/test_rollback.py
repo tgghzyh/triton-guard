@@ -77,6 +77,21 @@ class TestRollback(unittest.TestCase):
         late = COPY | dict(step=10)
         self.assertEqual(check_rollback([*schedule, late]).kind, "stale_generation")
 
+    def test_reuse_explains_strict_advance_and_u32_exhaustion(self):
+        rejected = [VERIFY, observation("resolve", accepted=[])]
+        repeated = check_rollback([*rejected, VERIFY])
+        self.assertEqual(repeated.expected, "a generation greater than 8")
+        self.assertEqual(repeated.actual, 8)
+        maximum = 2**32 - 1
+        old = [e | {"generation": maximum} for e in rejected]
+        stale = check_rollback([*old, observation("verify", generation=0)])
+        self.assertEqual(stale.kind, "stale_generation")
+        self.assertIn("u32 exhausted", str(stale))
+        self.assertNotIn(str(maximum + 1), str(stale))
+        # The general host replay still accepts wider counters.
+        wide = [e | {"generation": maximum + 1} for e in rejected]
+        self.assertTrue(check_rollback([*old, *wide]))
+
     def test_rejection_and_incorrect_source(self):
         rejected = [VERIFY, observation("resolve", accepted=[])]
         self.assertTrue(check_rollback(rejected))

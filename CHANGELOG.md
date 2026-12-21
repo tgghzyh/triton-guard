@@ -1,6 +1,23 @@
 # Changes
 
-## 1.2.0 (unreleased)
+## 2.0.0
+
+- Export evidence from an original recording with `prove`, then use [check-proof](docs/trace-proofs.md) as a CI gate. It requires a clean recording by default. Use a precise expected diagnosis to test a fault.
+- Check KV reference counts and ownership, speculative paths and commits, and multi-page prefix histories with Rattle. Replay every call in order and compare every recorded prefix write with its logical slot.
+- Use `--coverage` to bind an independent scheduler plan. Require it in CI with `--require-coverage`. Regenerate development trace certificates for manifest schema 2.
+- Track issued writes with the [tickets model](docs/ticket-model.md). Reject stale callbacks, a second completion and page operations that cross an outstanding write.
+- Verify [layouts](docs/layout-contracts.md) with `check --rattle` or `verify_layout()`. Compare the first failing row, cause, signed product limit, storage bound and witness.
+- Bind the exact diagnosis and step, independently consume the schedule and require the key arithmetic facts before invoking AnTT. Re-export proofs from earlier development builds.
+- Ship ten JSONL samples, a batched Rattle driver and offline checks for 39 histories. Add [CUDA examples](docs/results/verification-2.md) for vLLM cache stores, PyTorch detach copies and SGLang state reuse.
+- Retain the 1.x APIs for reduced failures. See [migration](docs/compatibility.md).
+
+### Development milestones included in 2.0
+
+- **1.5** checks [speculative acceptance paths](docs/speculation-model.md), final copies and producer generations.
+- **1.4** checks [ownership and copy-on-write](docs/ownership-model.md), including synchronized source and destination observations.
+- **1.3** checks [multi-page prefixes](docs/prefix-model.md) across recorded appends.
+
+## 1.2.0 (merged)
 
 - Check prefix conflicts, page continuity and generation decisions with [Rattle contracts](rattle/README.md).
 - Export [proof evidence](docs/proofs.md) for overwritten prefixes, changed pages, delayed writes and stale speculative copies. Rebuild it from recordings with `verify-proof`.

@@ -1,4 +1,27 @@
-# Compatibility in 1.x
+# Compatibility and migration
+
+## From 1.x to 2.0
+
+The 1.x APIs, reduced bundles and `verify-proof` remain available.
+The new [trace proof](trace-proofs.md) checks an original recording with
+`prove` and `check-proof`. Its manifest uses schema 2. This replaces the
+unreleased schema 1 prototype, preserving every ordered decision and a
+reference for each use of a shared arithmetic fact. Re-export development
+certificates from the original JSONL. Supply the same independent
+`--coverage` file to both commands when using a plan. Keep a separate
+recording, pin the verifier version and rebuild after template changes.
+A trace proof and a reduced failure certificate have different formats.
+Earlier development certificates using schema 2 also need re-export
+because the decision stream now includes ticket identities, row bases,
+step order and schedule checks. Rebuild the Rattle driver from the same
+source as the Python package before requesting formal verification.
+
+The new gate expects a clean recording by default. Set `--expect` to
+a specific diagnostic only for a negative test. Exit 0 requires both a
+matching finding and all requested checks. Exit 1 denotes disagreement,
+and exit 2 means the check could not be performed.
+
+## Compatibility in 1.x
 
 Use Python 3.10 or newer. The wheel has no required runtime dependencies.
 The command-line entry points are `triton-guard` and `python -m triton_guard`.

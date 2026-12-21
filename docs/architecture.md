@@ -1,15 +1,19 @@
 # Triton Guard architecture
 
 The [trace proof CLI](trace-proofs.md) builds and checks complete
-recordings. Its three extractors cover [prefix transitions](prefix-model.md),
-[ownership](ownership-model.md) and [speculative paths](speculation-model.md).
+recordings. Its four extractors cover [prefix transitions](prefix-model.md),
+[ownership](ownership-model.md), [write tickets](ticket-model.md) and [speculative paths](speculation-model.md).
 The verifier derives the obligations again from the supplied recording.
 A separate [reader for each model](../src/triton_guard/_binding.py)
 consumes the ordered calls, carrying scalar results into later arguments.
 Missing, surplus or reordered calls fail reconstruction. Each physical
 prefix write is recomputed from a logical position and a page. An optional
 [plan](trace-proofs.md#check-an-independent-schedule) binds the expected
-events, rows and widths to a second input. Arithmetic claims share AnTT
+events, rows and widths to a second input. The [coverage reader](../src/triton_guard/_coverage_binding.py)
+independently consumes the remaining calls, including the tail after a fault.
+The [arithmetic reader](../src/triton_guard/_claim_binding.py) requires an
+ordered subsequence of key arithmetic facts before sharing any of them.
+It also derives facts for the schedule and write slots. Arithmetic claims share AnTT
 facts while their original order is retained. The compiled Rattle driver
 checks every predicted result in batches. A separate policy compares the
 observed kind with the user's expected kind.

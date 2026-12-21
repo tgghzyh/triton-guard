@@ -202,3 +202,131 @@ pub schedule_count : (n : ℕ) → (cursor : ℕ → ℕ) →
 schedule_count n cursor start links =
     compose (cursor n) (cursor zero + n) n
         (generation_chain n cursor links) (omega)
+
+-- For each admitted event, issued, completed and cancelled are the
+-- respective action indicators. Project onto one page (other events
+-- contribute zeros) or sum the entire pool. Track the terminal actions
+-- separately so cancellation cannot silently consume a second write.
+pending_step : (prior next plans done stops issued completed cancelled : ℕ) →
+    Equal (prior + done + stops) plans →
+    Equal (prior + issued) (next + completed + cancelled) →
+    Equal (next + (done + completed) + (stops + cancelled)) (plans + issued)
+pending_step prior next plans done stops issued completed cancelled prefix step = omega
+
+pub pending_balance : (n : ℕ) → (pending issued completed cancelled : ℕ → ℕ) →
+    Equal (pending zero) zero →
+    ((j : ℕ) → j < n → Equal (pending j + issued j)
+        (pending (suc j) + completed j + cancelled j)) →
+    Equal (pending n + memberships n completed + memberships n cancelled)
+        (memberships n issued)
+unfolding memberships
+pending_balance zero pending issued completed cancelled empty _ = omega
+pending_balance (suc n) pending issued completed cancelled empty links =
+    pending_step (pending n) (pending (suc n)) (memberships n issued)
+        (memberships n completed) (memberships n cancelled)
+        (issued n) (completed n) (cancelled n)
+        (pending_balance n pending issued completed cancelled empty
+            (λ j h. links j (omega)))
+        (links n (omega))
+
+drained_counts : (pending plans done stops : ℕ) →
+    Equal (pending + done + stops) plans →
+    (Equal pending zero → Equal (done + stops) plans) ×
+    (Equal (done + stops) plans → Equal pending zero)
+drained_counts pending plans done stops balance =
+    (λ empty. omega, λ closed. omega)
+
+-- At the final fence there is no debt exactly when every issuance
+-- is accounted for by the combined completion and cancellation counts.
+pub drained_iff : (n : ℕ) → (pending issued completed cancelled : ℕ → ℕ) →
+    Equal (pending zero) zero →
+    ((j : ℕ) → j < n → Equal (pending j + issued j)
+        (pending (suc j) + completed j + cancelled j)) →
+    (Equal (pending n) zero →
+        Equal (memberships n completed + memberships n cancelled) (memberships n issued)) ×
+    (Equal (memberships n completed + memberships n cancelled) (memberships n issued) →
+        Equal (pending n) zero)
+drained_iff n pending issued completed cancelled empty links =
+    drained_counts (pending n) (memberships n issued)
+        (memberships n completed) (memberships n cancelled)
+        (pending_balance n pending issued completed cancelled empty links)
+
+-- Project the suffix after a complete (2) or cancel (3) onto one ID.
+-- Action 0 means another ID or a page operation. The ID's state then
+-- stutters. A successful ticket_step on this ID needs phase 0 or 1.
+no_active_step : (phase action : ℕ) → 1 < phase → phase < 2 → Equal action zero
+no_active_step phase action terminal active = omega
+
+must_idle : (phase action : ℕ) → 1 < phase →
+    (0 < action → phase < 2) → Equal action zero
+must_idle phase zero terminal valid = λ i. zero
+must_idle phase (suc a) terminal valid =
+    no_active_step phase (suc a) terminal (valid (omega))
+
+terminal_step : (first current next action : ℕ) → 1 < first →
+    Equal first current → (Equal action zero → Equal current next) →
+    (0 < action → current < 2) → Equal first next
+terminal_step first current next action closed prior idle valid =
+    compose first current next prior (idle (must_idle current action (omega) valid))
+
+pub terminal_suffix : (n : ℕ) → (phase action : ℕ → ℕ) → 1 < phase zero →
+    ((j : ℕ) → j < n → Equal (action j) zero → Equal (phase j) (phase (suc j))) →
+    ((j : ℕ) → j < n → 0 < action j → phase j < 2) →
+    Equal (phase zero) (phase n)
+terminal_suffix zero phase action closed idle valid = λ i. phase zero
+terminal_suffix (suc n) phase action closed idle valid =
+    terminal_step (phase zero) (phase n) (phase (suc n)) (action n) closed
+        (terminal_suffix n phase action closed
+            (λ j h. idle j (omega)) (λ j h. valid j (omega)))
+        (idle n (omega)) (valid n (omega))
+
+still_closed : (first current : ℕ) → 1 < first → Equal first current → 1 < current
+still_closed first current closed same = omega
+
+-- Even after n intervening events, no second completion, cancellation
+-- or reissue of this ticket ID can be admitted.
+pub no_second_finish : (n : ℕ) → (phase action : ℕ → ℕ) → 1 < phase zero →
+    ((j : ℕ) → j < n → Equal (action j) zero → Equal (phase j) (phase (suc j))) →
+    ((j : ℕ) → j < suc n → 0 < action j → phase j < 2) →
+    Equal (action n) zero
+no_second_finish n phase action closed idle valid =
+    must_idle (phase n) (action n)
+        (still_closed (phase zero) (phase n) closed
+            (terminal_suffix n phase action closed idle (λ j h. valid j (omega))))
+        (valid n (omega))
+
+-- For each accepted planned_row, next + start = prior + end and
+-- start ≤ end. A cursor may start at a nonzero offset in a packed batch.
+row_balance : (prior next start finish : ℕ) →
+    Equal (next + start) (prior + finish) → Equal (prior + finish) (next + start)
+row_balance prior next start finish step = omega
+
+pub packed_width : (n : ℕ) → (cursor start finish : ℕ → ℕ) →
+    ((j : ℕ) → j < n →
+        Equal (cursor (suc j) + start j) (cursor j + finish j)) →
+    Equal (cursor n + memberships n start) (cursor zero + memberships n finish)
+packed_width n cursor start finish links =
+    reference_balance n cursor start finish
+        (λ j h. row_balance (cursor j) (cursor (suc j)) (start j) (finish j) (links j h))
+
+row_order : (prior next start finish : ℕ) → start < finish + 1 →
+    Equal (next + start) (prior + finish) → prior < next + 1
+row_order prior next start finish live step = omega
+
+strictly_separate : (left right x y : ℕ) → left < right + 1 →
+    x < left → right < y + 1 → x < y
+strictly_separate left right x y ordered before after = omega
+
+-- cursor 0 is the exclusive end of any earlier slice. cursor n is
+-- the inclusive start of a later one, with n intervening rows. The
+-- induction in epoch_chain works even when some widths are zero.
+pub separated_slices : (n : ℕ) → (cursor start finish : ℕ → ℕ) →
+    ((j : ℕ) → j < n → start j < finish j + 1) →
+    ((j : ℕ) → j < n →
+        Equal (cursor (suc j) + start j) (cursor j + finish j)) →
+    (x y : ℕ) → x < cursor zero → cursor n < y + 1 → x < y
+separated_slices n cursor start finish ranges links x y =
+    strictly_separate (cursor zero) (cursor n) x y
+        (epoch_chain n cursor (λ j h.
+            row_order (cursor j) (cursor (suc j)) (start j) (finish j)
+                (ranges j h) (links j h)))

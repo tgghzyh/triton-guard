@@ -110,11 +110,48 @@ on the retained pages. It visits page ranges without expanding cached
 tokens. Repeated physical pages cover nested prefixes, so a write counts
 only once per owner.
 
+### Writes within one batch
+
+The [Rattle library](../rattle/src/lib.rt) checks each individually valid
+batch in the recording, including batches following a history violation.
+First collect the widths of all protected prefixes in that batch. Then
+check the writes. A row later in the batch can already own an offset
+that an earlier row is about to overwrite.
+
+- `prefix_protected` folds one table entry into a per-page maximum.
+  For page size `s`, row prefix `p` and logical page `j`, this entry
+  protects the first `min(s, max(0, p - j × s))` slots of its physical
+  page. The union of any number of such ranges is their longest range.
+- `prefix_mapped` checks that the position lies in the appended interval,
+  that the logical page and offset recover that position, and that the
+  table's physical page and the **same offset** recover the observed slot.
+  Both physical page and slot must be in the pool. The offset must be at
+  or beyond the protected width.
+- `prefix_ordered` checks strict increase between every adjacent pair
+  after sorting all destinations within one batch, retaining duplicates.
+  This rules out duplicate writes even when the two writers are far apart
+  in request order. The next batch may legally reuse the same slot.
+
+For example, the write in step 2 of the passing example is position 2
+in a row mapped to page 1. A different row with table `[4, 1]` could
+write position 6 to the **same** slot 6. Their logical page numbers are
+0 and 1. The Rattle arguments distinguish these writes. The generated
+AnTT facts include both the logical and physical address calculations.
+
+A [second pass](../src/triton_guard/_prefix_binding.py) walks each row
+by page, reconstructs the protected ranges from the number of full and
+partial pages, and compares the quotient and remainder of every recorded
+slot to the expected page and offset. It checks that the number of
+distinct destinations equals the number of writes. Neither pass expands
+the cached prefix into individual slots.
+
+### Resumes across batches
+
 For each resume, two counters start at zero. Each update takes the previous
-result as input. A [second pass](../src/triton_guard/_prefix_binding.py)
-groups recorded slots by adjacency, checks command order and carries each
-predicted result forward to its next use. Formal replay uses the
-[Rattle library](../rattle/src/lib.rt) to recompute each operation.
+result as input. The second pass groups recorded slots by adjacency,
+checks command order and carries each predicted result forward to its next
+use. Formal replay recomputes each operation and stops the history check
+at the first failed resume.
 
 - `prefix_extent` computes the live length of each old page as
   `min(page_size, old_length - page_base)`. At step 4 the second page
@@ -137,6 +174,11 @@ predicted result forward to its next use. Formal replay uses the
 - `prefix_transition` accepts exactly when the step increases, the new
   prefix equals the old length, the length does not shrink, and the
   resulting remap and overwrite counts are both zero.
+- `prefix_diagnosis` selects the finding in priority order. A changed
+  prefix length yields `prefix_length`. Otherwise any remap yields
+  `page_changed`, even if another stable page was overwritten. An
+  overwrite alone yields `prefix_overwrite`. Otherwise the result is
+  `ok`. The independent reader checks both the kind and the failing step.
 
 Concrete AnTT goals check arithmetic such as step order, append length,
 page bounds, slot calculations, counter updates and witness order.
@@ -163,8 +205,8 @@ transition counts must fit unsigned 32-bit integers. Slot addresses and
 counter additions use 64 bits. A count outside the transition range stops
 the check before it can wrap.
 
-Python still selects which page entries and spans to visit, links updates
-in sequence and maps the earliest hit back to its writer. Correct recording,
+Python still selects the table entries and spans, sorts destinations,
+links updates and maps the earliest hit back to its writer. Correct recording,
 stable alias encoding and complete extraction remain assumptions. A request
 that never resumes supplies no evidence of reuse. A record describes planned
 writes. To know which bytes the device stored, compare actual buffers.

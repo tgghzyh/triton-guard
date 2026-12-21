@@ -4,7 +4,7 @@
 
 [English](README.md) · [快速上手](#快速上手) · [形式化验证](docs/trace-proofs.md) · [项目架构](docs/architecture.md) · [实验数据](docs/evidence.md) · [持续集成](docs/ci.md) · [版本记录](CHANGELOG.md)
 
-[验证记录](docs/results/verification-2.md) · **34 个 Rattle 函数契约** · **12 张 GPU 写入对照** · **20 份 vLLM 推理记录复核**
+[验证记录](docs/results/verification-2.md) · **62 个 Rattle 函数契约** · **12 张 GPU 的历史写入记录** · **20 份 vLLM 推理记录复核**
 
 ## 快速上手
 
@@ -58,6 +58,14 @@ triton-guard check-proof proof --against copy.jsonl --model ownership \
 | [多次追加后旧前缀是否仍然有效](docs/prefix-model.md) | `prefix` | `prefix-overwrite` |
 | [共享页、代次和写时复制是否正确](docs/ownership-model.md) | `ownership` | `copy-mismatch` |
 | [投机解码接受路径和最终复制是否一致](docs/speculation-model.md) | `speculation` | `invalid-path` 或 `stale-source` |
+| [异步写入有没有重复完成、取消后回调或过早复用](docs/ticket-model.md) | `tickets` | `duplicate-complete` 或 `pending-write` |
+
+也可以直接检查[张量布局](docs/layout-contracts.md)。下面的例子无需分配张量。第二行的期望起点为 2，内核却从 4 开始。返回码 1 表示发现布局错误，`rattle=passed` 表示 Rattle 对这一错误给出了相同判断。
+
+```sh
+triton-guard check --rows 2 --cols 2 --stride 2 --kernel-stride 4 \
+  --storage 5 --rattle "$RATTLE_BIN" --json
+```
 
 需要把故障缩成更小的复现用例时，可使用[反例证据](docs/proofs.md)。
 

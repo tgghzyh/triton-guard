@@ -190,7 +190,9 @@ def _invoke(tool: str | Path, args: list[str], work: Path) -> tuple[int, str]:
         )
     except subprocess.TimeoutExpired as exc:
         raise ValueError(f"{path.name} timed out") from exc
-    return run.returncode, run.stdout.strip()
+    # Permit a single final line break. Extra whitespace, diagnostics or
+    # empty records cannot stand in for any part of the checker protocol.
+    return run.returncode, run.stdout.removesuffix("\n")
 
 
 def _check_antt(antt: str | Path, work: Path) -> tuple[bool, int]:

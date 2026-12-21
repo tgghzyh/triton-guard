@@ -7,7 +7,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
-from . import _ownership_binding, _prefix_binding, _speculation_binding
+from . import _ownership_binding, _prefix_binding, _speculation_binding, _ticket_binding
 from .proof import _json
 from .trace import read_events
 
@@ -17,10 +17,13 @@ _BINDERS = {
     "prefix": _prefix_binding.bind,
     "ownership": _ownership_binding.bind,
     "speculation": _speculation_binding.bind,
+    "tickets": _ticket_binding.bind,
 }
 
 
-def bind_calls(model: str, events: list[_Record], calls: list[_Call]) -> int | None:
+def bind_calls(
+    model: str, events: list[_Record], calls: list[_Call]
+) -> tuple[str, int | None]:
     """Reconstruct arguments from raw events and earlier scalar returns.
 
     Results are predictions until the external driver checks them. The
@@ -36,10 +39,10 @@ def bind_calls(model: str, events: list[_Record], calls: list[_Call]) -> int | N
         cursor += 1
         return result
 
-    failed_at = _BINDERS[model](events, take)
+    outcome = _BINDERS[model](events, take)
     if cursor != len(calls):
         raise ValueError(f"unconsumed Rattle decision {cursor}")
-    return failed_at
+    return outcome
 
 
 def write_slots(events: list[_Record]) -> Iterator[tuple[list[int], int]]:
@@ -77,7 +80,7 @@ def _projection(model: str, event: _Record) -> tuple[_Record, int]:
             "num_blocks",
         )
         return {k: event[k] for k in keys}, len(event["slot_mapping"])
-    if model == "ownership":
+    if model in ("ownership", "tickets"):
         if event["op"] == "gap":
             raise ValueError("coverage cannot include a gap")
         observed = {"before", "retained", "copied"}
@@ -101,7 +104,7 @@ def _projection(model: str, event: _Record) -> tuple[_Record, int]:
 def _planned_width(model: str, row: _Record) -> int:
     if model == "prefix":
         return sum(row["lengths"]) - sum(row["prefix_lengths"])
-    if model == "ownership":
+    if model in ("ownership", "tickets"):
         return int(row.get("words", 0))
     if row["op"] == "copy":
         return 1
@@ -110,7 +113,7 @@ def _planned_width(model: str, row: _Record) -> int:
 
 def check_plan(
     path: Path, model: str, events: list[_Record]
-) -> tuple[str, list[tuple[list[int], int]]]:
+) -> tuple[str, list[tuple[str, list[int], int | bool]]]:
     """Check the whole schedule, including the tail after an early finding."""
     if not path.is_file() or path.stat().st_size > 16 * 1024**2:
         raise ValueError("expected a coverage JSONL file of at most 16 MiB")
@@ -120,7 +123,9 @@ def check_plan(
     if len(plan) != len(events):
         raise ValueError(f"coverage expected {len(plan)} events, got {len(events)}")
     digest = hashlib.sha256()
-    commands = []
+    commands: list[tuple[str, list[int], int | bool]] = []
+    aliases: dict[str, int] = {}
+    cursor = 0
     for index, (planned, actual) in enumerate(zip(plan, events, strict=True)):
         projection, width = _projection(model, actual)
         # Canonical JSON distinguishes true, 1 and 1.0, unlike dict equality.
@@ -130,8 +135,39 @@ def check_plan(
         expected = _planned_width(model, planned)
         if expected != width:
             raise ValueError(f"coverage width mismatch at event {index}")
+        if model == "prefix":
+            # Bind every logical range even when two different batches
+            # have identical total write counts or physical slot sequences.
+            offset = 0
+            for row, name in enumerate(planned["requests"]):
+                owner = aliases.setdefault(name, len(aliases))
+                observed = aliases.setdefault(actual["requests"][row], len(aliases))
+                start = planned["prefix_lengths"][row]
+                end = planned["lengths"][row]
+                row_args = [
+                    offset,
+                    owner,
+                    observed,
+                    start,
+                    end,
+                    actual["prefix_lengths"][row],
+                    actual["lengths"][row],
+                ]
+                offset += end - start
+                if not 0 <= offset < 2**32 or len(commands) >= 65536:
+                    raise ValueError("invalid or oversized coverage schedule")
+                commands.append(("planned_row", row_args, offset))
+            if offset != width:
+                raise ValueError(f"coverage rows disagree at event {index}")
+        elif actual.get("op") == "detach":
+            extents = [
+                planned["words"],
+                actual["words"],
+                *(len(actual[k]) for k in ("before", "retained", "copied")),
+            ]
+            commands.append(("snapshot_extent", extents, True))
         args = [
-            index,
+            cursor,
             len(plan),
             index,
             planned["step"],
@@ -139,5 +175,8 @@ def check_plan(
             expected,
             width,
         ]
-        commands.append((args, index + 1))
+        cursor += 1
+        commands.append(("consume", args, cursor))
+        if len(commands) > 65536:
+            raise ValueError("too many coverage decisions")
     return digest.hexdigest(), commands

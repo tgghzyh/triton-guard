@@ -86,12 +86,20 @@ index must precede its child. Several roots are allowed.
 Rows may interleave. The next use of a physical row needs a strictly
 newer generation and a closed previous round. Skips such as 7 to 13
 are valid. Repetition, decreasing tags and wrap from 4294967295 to 0
-are stale. Empty acceptance closes the round immediately.
+are stale. Once a row reaches 4294967295, no newer u32 tag exists.
+Start a new history only for a genuinely independent pool after draining
+outstanding work. Empty acceptance closes the round immediately.
 Nonempty acceptance requires exactly one final
 copy. Capture `source_generation` from the actual selected snapshot.
 A missing verify, resolution, required copy or producer tag at the
 correct slot leaves insufficient evidence. A wrong slot on its own
 already contradicts the expected address.
+
+Each candidate, including a candidate outside the selected path, adds a
+parent check. A wrong live slot also adds one membership check per
+accepted node. Keep each history within the [proof limits](trace-proofs.md#inspect-and-share-the-evidence).
+Split at a complete round boundary and preserve the earlier row history
+needed to check reuse.
 
 ## What Rattle checks
 
@@ -100,13 +108,21 @@ supplied by the [trace extractor](../src/triton_guard/speculation_model.py).
 
 | Contract | Required relation |
 | --- | --- |
+| `open_round` | A nonempty draft fits the fixed pool width. An unseen row uses zero predecessor fields. Reuse requires a closed phase and a strictly newer generation. Return the row base or 2⁶⁴ − 1 on refusal. |
+| `draft_parent` | Each child is live and its parent is a root marker or an earlier node. Check every branch even if the entire draft is rejected. |
 | `strictly_newer` | Row reuse requires the proposed generation to exceed the prior generation, in recorded order. |
 | `round_action` | The alias and generation match the active row and the operation matches its phase. Closed rows admit no action. |
+| `round_issue` | Carry the base returned by `open_round` into resolve, copy, retirement and reuse. Require `base == row * capacity` even for an empty path. Classify generation, alias and phase errors in order. Reuse may change the owner. |
 | `accepted_edge` | The candidate is live, the parent precedes the candidate and it is the previous accepted node. Code 0 represents the pre-draft state. Candidate i has code i + 1. |
+| `edge_issue` | An out-of-range child yields `node`. A live child with the wrong parent yields `path`. Stop at the first rejected edge. |
 | `extend_path` | From the previous code, return the new child's code if the edge is valid. It must strictly increase and stay within the live count. Stop on zero. |
 | `advance_round` | Compute the proposed phase from the previous phase, action and terminal code. Resolve an empty path directly to closed. Require one copy for a nonempty path. |
 | `resolution_complete` | Empty acceptance requires zero copies. A nonempty path requires one. |
+| `finish_round` | Before row reuse and at the end of a successful trace, each row must be closed. An empty path leaves code zero and no copies. A nonempty path has length at most its final code and has exactly one copy. |
 | `slot_in_draft` | The observed slot lies in the physical row's live interval. After empty acceptance, this distinguishes a rolled-back state from an unrelated copy. |
+| `draft_location` | Return code zero for a slot on another row, 2³² for in-row padding and candidate index + 1 for a live slot. |
+| `path_seen` | Accumulate whether the observed live code occurs among the accepted codes. Once true, the result stays true. |
+| `copy_issue` | Combine the terminal code, observed location, membership result and producer metadata. Check empty acceptance first, then slot errors, then the presence and order of source tags. |
 | `selected_slot` | A nonzero terminal code selects slot `row * capacity + code - 1` using wide arithmetic. |
 | `copy_matches` | The copy uses the current generation and slot `row * capacity + last_accepted`. |
 | `commit_copy` | Only the copy phase, a live terminal code, the correct owner, matching event and producer generations, and the selected slot together close a tagged copy. Any mismatch rejects the commit. |
@@ -118,6 +134,32 @@ For the fresh recording, the path `[0, 2]` advances the code from 0 to
 generation 7 leaves the slot unchanged and returns 3 (invalid).
 An absent producer tag never creates a synthetic commit.
 
+For this row the live range is slots 8 through 11. Slot 8 belongs to the
+accepted path but precedes the final node. Slot 9 belongs to a rejected
+branch. Changing only the observed source slot gives four different
+diagnoses.
+
+| Observed slot | Location code | Finding |
+| --- | --- | --- |
+| 8 | 1, earlier accepted code | `slot` |
+| 9 | 2, absent from the accepted path | `rolled_back` |
+| 13 | 2³² | `padding` |
+| 20 | 0 | `wrong_row` |
+
+When one event has several problems, an older event generation wins
+over a wrong request. Both take precedence over a duplicate action.
+On reuse, a stale tag wins even if the previous round is unfinished.
+Empty acceptance is already closed. Its first copy gives `rolled_back`
+for a live candidate or `unexpected_copy` for any other slot.
+
+For a nonempty path, a second copy gives `duplicate_copy` before any
+address checks. On the first copy, an address error takes precedence over
+a producer mismatch. For example, slot 9 with source generation 7 still
+gives `rolled_back`. With the correct slot, an older producer gives
+`stale_source` and a newer producer gives `future_source`. A presence bit
+distinguishes an absent tag from generation 0. A correct slot with an
+absent tag gives `incomplete` and cannot produce a certificate.
+
 AnTT checks concrete equalities and inequalities for event order,
 bounds, encoded links, generation tags and addresses. For 7 to 8 it
 checks `7 < 8`. For 8 to 7 it checks `7 < 8 + 1` and `Equal 8 (7 + 1)`.
@@ -128,9 +170,13 @@ A [separate reader](../src/triton_guard/_speculation_binding.py) reconstructs
 each input from the recorded events and earlier return values. It checks
 that the selected code from one edge becomes the previous code for the
 next edge, and that the terminal code, phase, owner and tags reach the
-commit together. The compiled driver recomputes the local results during
-formal checks. The Python record readers and the ordering of these calls
-remain part of the trusted implementation.
+commit together. It checks the physical base returned at opening against
+each event and the final retirement of that row. Two rows with the same
+request, tag and tree still have distinct resolution calls even if both
+paths are empty. The reader validates the diagnosis codes and step. The
+compiled driver recomputes the local results during formal checks. The
+Python record readers, alias interning, diagnostic names and ordering of
+these calls remain part of the trusted implementation.
 
 The [tests](../tests/test_speculation_model.py)
 compare those decisions with a backwards ancestry walk over 8,407

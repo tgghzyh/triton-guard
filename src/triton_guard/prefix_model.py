@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from bisect import bisect_right
 from dataclasses import dataclass, field
+from itertools import pairwise
 from operator import attrgetter
 from typing import Any
 
@@ -94,6 +95,57 @@ class _Proof:
     def _bound(self) -> None:
         if max(len(self.calls), len(self.goals)) > 65536:
             raise ValueError("too many prefix obligations for one proof")
+
+    def batch(self, event: _Event) -> None:
+        """Certify the writes of one individually validated batch.
+
+        Every prefix contributes before the first write. In particular a
+        later row in the same batch can already own a longer prefix.
+        """
+        tables, starts = event["block_table"], event["prefix_lengths"]
+        protected: dict[int, int] = {}
+        for table, start in zip(tables, starts, strict=True):
+            for logical, page in enumerate(table):
+                prior = protected.get(page, 0)
+                width = max(prior, min(self.size, start - logical * self.size))
+                self.calls.append(
+                    ("protect", [prior, start, logical, self.size], width)
+                )
+                protected[page] = width
+                self._bound()
+
+        slots = event["slot_mapping"]
+        cursor = 0
+        for table, start, end in zip(tables, starts, event["lengths"], strict=True):
+            for position in range(start, end):
+                logical, offset = divmod(position, self.size)
+                page, slot = table[logical], slots[cursor]
+                args = [
+                    position,
+                    start,
+                    end,
+                    logical,
+                    self.size,
+                    offset,
+                    page,
+                    event["num_blocks"],
+                    protected[page],
+                    slot,
+                ]
+                self.calls.append(("mapped", args, True))
+                self.goals.extend(
+                    (
+                        f"Equal ({logical} * {self.size} + {offset}) {position}",
+                        f"Equal ({page} * {self.size} + {offset}) {slot}",
+                    )
+                )
+                cursor += 1
+                self._bound()
+        # Preserve multiplicity when sorting. Equal destinations must
+        # produce a failing adjacent pair, even across separate rows.
+        for prior, current in pairwise(sorted(slots)):
+            self.calls.append(("ordered", [prior, current], True))
+            self._bound()
 
     def _earliest(
         self, resume_step: int, prior: _Span | None, candidate: _Span
@@ -258,14 +310,15 @@ class _Proof:
                 continue
             seen.add(page)
             hits, first = self._overlaps(old, new, page, cached, hits, first)
-        valid = old.length == new.prefix and changed == hits == 0
         if max(changed, hits) >= 1 << 32:
             raise ValueError("prefix transition counts exceed u32")
+        code = 1 if old.length != new.prefix else 2 if changed else 3 if hits else 0
+        self.calls.append(("diagnosis", [old.length, new.prefix, changed, hits], code))
         self.calls.append(
             (
                 "transition",
                 [old.step, new.step, old.length, new.prefix, new.length, changed, hits],
-                valid,
+                code == 0,
             )
         )
         self._bound()
@@ -315,6 +368,10 @@ def analyze(events: list[_Event]) -> _Event:
         return missing
     aliases = dict.fromkeys(alias for e in events for alias in e["requests"])
     proof = _Proof(events[0]["block_size"], {a: i for i, a in enumerate(aliases)})
+    # Include the entire valid batch stream, even after a history fault.
+    # Only the transition proof stops at the first failed resume.
+    for event in events:
+        proof.batch(event)
     last: dict[str, _Row] = {}
     for event in events:
         for name, start, end, table in zip(

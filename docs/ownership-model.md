@@ -125,14 +125,46 @@ Zero references is a valid result when the last holder leaves.
 
 | Rattle function | Checked condition |
 | --- | --- |
+| `owner_issue` | Classifies the operation using the state before the event. A failure must have the right diagnostic and step. |
 | `owner_stamp` | Returns the initial generation for an unseen block or the exact successor for a retired block. A live block, skipped tag or wraparound fails. |
 | `owner_refs` | Checks the tag, count and membership conditions of the action. Returns 1 on allocation, adds one on share, removes one on release and preserves the count on an allowed read or write. |
 | `owner_member` | Computes the next membership bit for any tracked alias. Allocation resets every alias except the allocator. Share and release change only the actor. |
 | `owner_frozen` | Allocation clears the flag. Share sets it. Release, read and write preserve it. |
+| `owner_post` | Links the count, membership and read-only results. Checks reference conservation, binary flags, a live reference for any member, and read-only status for every shared page. |
 | `reference_valid` | There are live holders, the tag is current and the request is absent for a share or present for a read, release or detach. |
 | `write_permitted` | The producer tag is current. The writer holds the sole reference and this generation has never been shared. |
 | `page_reusable` | All previous references have been released and the new generation equals the previous one plus one. Widening the addition rules out wraparound. |
 | `cow_cell` | The blocks differ. The retained and copied words both equal the original word. |
+| `cow_issue` | Identifies which comparison failed, giving a change to the source word priority over a destination mismatch on the same comparison. |
+| `detach_commit` | The two separately admitted transitions transfer one reference between distinct blocks for the same actor. The new page is private and all words have passed. |
+
+The [independent reader](../src/triton_guard/_ownership_binding.py)
+reconstructs the first diagnostic from the numeric returns as follows.
+
+| Code | `owner_issue` | `cow_issue` |
+| --- | --- | --- |
+| 0 | `ok` | `ok` |
+| 1 | `busy` | `source_changed` |
+| 2 | `stale_generation` | `copy_mismatch` |
+| 3 | `stale_write` | |
+| 4 | `released` | |
+| 5 | `duplicate_share` | |
+| 6 | `not_holder` | |
+| 7 | `shared_write` | |
+| 8 | Missing history or an unrepresentable reference count. Stop without a certificate. | |
+
+For a reuse, a skipped generation means the history is incomplete.
+For an old allocation attempt, a live target takes precedence over a
+stale tag. For an access, check its tag before the holder set. A write
+from an earlier allocation yields `stale_write` even if its author no
+longer holds the page.
+
+The reader stages both halves of a detach. It counts a word only after
+the synchronized observations and any still-valid earlier snapshot agree.
+In the [short copy](../examples/ownership-model-fault.jsonl), the first
+word passes and the second fails. The final `detach_commit` compares
+one verified word with two required words and rejects the update.
+Only a successful commit publishes the two new page states in the replay.
 
 AnTT checks reference conservation on each admitted transition
 using `old_count + new_membership = new_count + old_membership`.
@@ -179,3 +211,9 @@ correctness of the entire recorder or GPU execution. Replay assumes a
 complete recording, accurate protected extent and synchronized
 observations in device order. It cannot detect writes outside the
 observed prefix or changes that are reversed between observations.
+Legacy write events carry an allocation generation but no individual
+ticket ID. They cannot distinguish two legal writes from a repeated
+completion of a single ticket in the same generation.
+Use the [tickets model](ticket-model.md) to track each scheduled write,
+verify its completion or cancellation and check that a page drains
+before release.

@@ -210,7 +210,12 @@ def _transition(e: _Event, rows: dict[int, _Round], index: int) -> RollbackCheck
     if e.op == "verify":
         if current is not None:
             if e.generation <= current.generation:
-                return e.issue("stale_generation", current.generation + 1, e.generation)
+                # A row can skip generations. The unrestricted replay accepts
+                # wider counters, but a u32 recording cannot advance past MAX.
+                expected = f"a generation greater than {current.generation}"
+                if current.generation == 2**32 - 1:
+                    expected += " (u32 exhausted for this row)"
+                return e.issue("stale_generation", expected, e.generation)
             if not current.complete:
                 return current.incomplete(e.row, e.op)
         rows[e.row] = _Round(e.step, e.request, e.generation, e.nodes, index)

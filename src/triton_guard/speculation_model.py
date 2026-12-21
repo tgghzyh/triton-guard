@@ -8,16 +8,34 @@ from typing import Any
 from .rollback import check_rollback
 
 _Record = dict[str, Any]
+_LIMIT = 65_536
+_PADDING = 1 << 32
+_REJECT = (1 << 64) - 1
+_COPY_ISSUES = (
+    None,
+    "wrong_row",
+    "padding",
+    "slot",
+    "rolled_back",
+    "unexpected_copy",
+    "incomplete",
+    "stale_source",
+    "future_source",
+)
 
 
 def _bounds(events: list[_Record]) -> None:
     """Check the representation, including records beyond a failed transition."""
+    if len(events) > _LIMIT:
+        raise ValueError("too many speculative events for one proof")
     for event in events:
         if type(event) is not dict:
             raise ValueError("expected a speculative event object")
         for key, value in event.items():
             if key in ("parents", "accepted"):
                 low = -1 if key == "parents" else 0
+                if type(value) is list and len(value) > _LIMIT:
+                    raise ValueError("too many speculative nodes for one proof")
                 if type(value) is not list or any(
                     type(n) is not int or not low <= n < 2**32 for n in value
                 ):
@@ -43,9 +61,11 @@ class _Round:
     generation: int
     parents: list[int]
     capacity: int
+    base: int
     last_event: int
     phase: int = 0
     code: int = 0
+    copies: int = 0
     path: list[int] = field(default_factory=list)
 
 
@@ -53,6 +73,95 @@ class _Round:
 class _Proof:
     calls: list[tuple[str, list[int], int | bool]] = field(default_factory=list)
     goals: list[str] = field(default_factory=list)
+
+    def budget(self, calls: int = 0, goals: int = 0) -> None:
+        if len(self.calls) + calls > _LIMIT or len(self.goals) + goals > _LIMIT:
+            raise ValueError("too many speculative obligations for one proof")
+
+    def round_issue(
+        self, active: _Round, row: int, actor: int, tag: int, action: int
+    ) -> int:
+        """Check the row before selecting the first identity or phase error."""
+        current, phase = active.generation, active.phase
+        args = [
+            active.base,
+            row,
+            active.capacity,
+            active.owner,
+            actor,
+            current,
+            tag,
+            phase,
+            action,
+            active.code,
+        ]
+        if active.base != row * active.capacity:
+            raise ValueError("round base disagrees with opening")
+        issue = 0
+        if action == 3:
+            # A new verify may change the owner but must advance the tag.
+            issue = 2 if tag <= current else 3 if phase != 2 else 0
+        elif current != tag:
+            issue = 2 if tag < current else 3
+        elif active.owner != actor:
+            issue = 4
+        elif action == 0 and phase != 0:
+            issue = 5
+        elif action == 1 and phase == 2:
+            issue = 6 if active.code else 7
+        elif action != phase or (action == 1 and not active.code):
+            issue = 3
+        self.calls.append(("round_issue", args, issue))
+        return issue
+
+    def finish(self, active: _Round) -> bool:
+        accepted = len(active.path)
+        self.budget(1, 1)
+        complete = (
+            active.phase == 2
+            and accepted <= active.code
+            and bool(accepted) == bool(active.code)
+            and active.copies == int(accepted > 0)
+        )
+        args = [active.phase, active.code, accepted, active.copies]
+        self.calls.append(("finish_round", args, complete))
+        self.goals.append(_compare(active.phase, 2))
+        return complete
+
+    def open(
+        self, active: _Round | None, event: _Record, pool: int, index: int, actor: int
+    ) -> int | None:
+        """Check the old round and every reference parent, even on rejection."""
+        row, tag = event["row"], event["generation"]
+        width, parents = event["capacity"], event["parents"]
+        live = len(parents)
+        old = phase = 0
+        valid = True
+        if active is not None:
+            old, phase = active.generation, active.phase
+            self.goals.append(f"{active.last_event} < {index}")
+            issue = self.round_issue(active, row, actor, tag, 3)
+            closed = self.finish(active)
+            # Preserve the rollback checker's precedence for stale reuse
+            # of an unfinished row.
+            valid = self.newer(old, tag) and closed
+            if valid != (issue == 0):
+                raise ValueError("row reuse disagrees with retirement")
+        self.budget(live + 1, live + 4)
+        args = [int(active is not None), phase, old, tag, row, pool, width, live]
+        valid = valid and width == pool and 0 < live <= width
+        base = row * width if valid else _REJECT
+        self.calls.append(("open_round", args, base))
+        self.goals.extend(
+            (f"0 < {live}", f"{live} < {width} + 1", f"Equal {pool} {width}")
+        )
+        if valid:
+            self.goals.append(f"Equal ({row} * {width}) {row * width}")
+        for child, parent in enumerate(parents):
+            code = parent + 1
+            self.calls.append(("draft_parent", [live, child, code], code <= child))
+            self.goals.append(f"{code} < {child} + 1")
+        return base if valid else None
 
     def newer(self, previous: int, proposed: int) -> bool:
         fresh = previous < proposed
@@ -89,12 +198,16 @@ class _Proof:
         previous = active.code
         live = len(active.parents)
         for node in path:
+            self.budget(3)
             # The out-of-range branch of accepted_edge ignores the parent.
             parent = active.parents[node] + 1 if node < live else 0
             valid = node < live and parent <= node and parent == previous
             code = node + 1 if valid else 0
             args = [live, node, parent, previous]
             self.calls.append(("extend", args, code))
+            self.calls.append(
+                ("edge_issue", args, 0 if valid else 1 if node >= live else 2)
+            )
             self.calls.append(("edge", args, valid))
             if node >= live:
                 self.goals.append(f"{live} < {node} + 1")
@@ -108,6 +221,7 @@ class _Proof:
             )
             if not code:
                 return "path"
+            self.budget(goals=2)
             self.goals.extend((f"Equal ({node} + 1) {code}", f"{previous} < {code}"))
             previous = code
         active.code = previous
@@ -154,26 +268,69 @@ class _Proof:
         return target
 
     def copy(self, active: _Round, event: _Record, target: int | None) -> str | None:
-        duplicate = active.phase == 2 and active.code != 0
-        self.close(active, 2 if duplicate else 1)
-        if duplicate:
+        active.copies += 1
+        self.close(active, active.copies)
+        if active.copies > 1:
             return "duplicate_copy"
         width, row, slot = active.capacity, event["row"], event["slot"]
         source_row, candidate = divmod(slot, width)
         count = len(active.parents)
         live = source_row == row and candidate < count
+        location = 0 if source_row != row else candidate + 1 if live else _PADDING
+        self.calls.append(("location", [row, width, count, slot], location))
         self.calls.append(("live_slot", [row, width, count, slot], live))
         base = f"{row} * {width}"
         if source_row < row:
             self.goals.append(f"{slot} < {base}")
+        elif source_row > row:
+            self.goals.append(f"{base} + {width} < {slot} + 1")
         elif live:
-            self.goals.extend((f"{base} < {slot} + 1", f"{slot} < {base} + {count}"))
+            self.goals.extend(
+                (
+                    f"{base} < {slot} + 1",
+                    f"{slot} < {base} + {count}",
+                    f"Equal ({base} + {location}) ({slot} + 1)",
+                )
+            )
         else:
-            self.goals.append(f"{base} + {count} < {slot} + 1")
+            self.goals.extend(
+                (f"{base} + {count} < {slot} + 1", f"{slot} < {base} + {width}")
+            )
+        seen = False
+        if active.code and live and active.code != location:
+            self.budget(len(active.path), len(active.path))
+            for selected in active.path:
+                args = [int(seen), selected + 1, location]
+                seen |= selected == candidate
+                self.calls.append(("path_seen", args, seen))
+                self.goals.append(_compare(selected + 1, location))
+        current, source = active.generation, event["source_generation"]
+        issue = 0
         if not active.code:
-            return "rolled_back" if live else "unexpected_copy"
-        node, current = active.code - 1, active.generation
-        expected = row * width + node
+            issue = 4 if live else 5
+        elif source_row != row:
+            issue = 1
+        elif not live:
+            issue = 2
+        elif location != active.code:
+            issue = 3 if seen else 4
+        elif source is None:
+            issue = 6
+        elif source != current:
+            issue = 7 if source < current else 8
+        args = [
+            active.code,
+            location,
+            int(seen),
+            current,
+            int(source is not None),
+            source or 0,
+        ]
+        self.calls.append(("copy_issue", args, issue))
+        if not active.code:
+            return _COPY_ISSUES[issue]
+        node = active.code - 1
+        expected = active.base + node
         self.calls.append(("select", [row, width, active.code], expected))
         self.goals.extend(
             (
@@ -182,7 +339,6 @@ class _Proof:
                 _compare(expected, slot),
             )
         )
-        source = event["source_generation"]
         if source is None:
             # A different slot is already a contradiction. Never invent a tag.
             self.calls.append(("slot", [row, width, node], expected))
@@ -198,16 +354,8 @@ class _Proof:
                     expected == slot and current == source,
                 )
             )
-        if expected != slot:
-            if source_row != row:
-                return "wrong_row"
-            if not live:
-                return "padding"
-            return "slot" if candidate in active.path else "rolled_back"
-        if source is None:
-            return "incomplete"
-        if current != source:
-            return "future_source" if current < source else "stale_source"
+        if issue:
+            return _COPY_ISSUES[issue]
         if target != 2:
             raise ValueError("copy disagrees with round commit")
         active.phase = target
@@ -224,6 +372,9 @@ class _Proof:
         target = self.commit(active, actor, event) if action else None
         if tag != current:
             self.newer(current, tag)
+        issue = self.round_issue(active, event["row"], actor, tag, action)
+        if allowed != (issue == 0):
+            raise ValueError("round decision disagrees with identity or phase")
         self.calls.append(("round", args, allowed))
         self.goals.extend(
             (
@@ -234,13 +385,15 @@ class _Proof:
             )
         )
         active.last_event = index
-        if tag != current:
-            return "stale_generation" if tag < current else "incomplete"
-        if active.owner != actor:
+        if issue == 2:
+            return "stale_generation"
+        if issue == 3:
+            return "incomplete"
+        if issue == 4:
             return "wrong_request"
         if action == 0:
             return self.resolve(active, event["accepted"])
-        return "incomplete" if phase == 0 else self.copy(active, event, target)
+        return self.copy(active, event, target)
 
 
 def analyze(events: list[_Record]) -> _Record:
@@ -261,22 +414,19 @@ def analyze(events: list[_Record]) -> _Record:
     rows: dict[int, _Round] = {}
     aliases: dict[str, int] = {}
     kind: str | None = None
+    pool = events[0]["capacity"]
     for index, event in enumerate(events):
+        proof.budget()
         row, tag = event["row"], event["generation"]
         actor = aliases.setdefault(event["request"], len(aliases))
         active = rows.get(row)
         if event["op"] == "verify":
-            if active is not None:
-                old = active.generation
-                proof.goals.append(f"{active.last_event} < {index}")
-                if not proof.newer(old, tag):
-                    kind = "stale_generation"
-                    break
-                if active.phase != 2:
-                    raise ValueError("cannot reopen an unfinished round")
+            base = proof.open(active, event, pool, index, actor)
+            if base is None:
+                kind = "stale_generation"
+                break
             parents, width = event["parents"], event["capacity"]
-            proof.goals.extend((f"0 < {len(parents)}", f"{len(parents)} < {width} + 1"))
-            rows[row] = _Round(actor, tag, parents, width, index)
+            rows[row] = _Round(actor, tag, parents, width, base, index)
         else:
             if active is None:
                 raise ValueError("event has no matching verify round")
@@ -284,9 +434,12 @@ def analyze(events: list[_Record]) -> _Record:
             if kind:
                 break
     if kind is None:
-        if any(active.phase != 2 for active in rows.values()):
-            raise ValueError("unfinished speculative round")
+        for row, active in rows.items():
+            issue = proof.round_issue(active, row, active.owner, active.generation, 2)
+            if issue or not proof.finish(active):
+                raise ValueError("unfinished speculative round")
         kind = "ok"
+    proof.budget()
     step = None if kind == "ok" else events[index]["step"]
     if (kind, step) != (reference.kind, reference.step):
         raise ValueError("speculative evidence disagrees with rollback replay")

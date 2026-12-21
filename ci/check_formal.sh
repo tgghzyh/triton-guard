@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Use a trusted, already bootstrapped compiler and throw away the driver on exit.
+# Use a trusted bootstrap. Discard the driver unless an export was requested.
 set -euo pipefail
 if [[ $# != 1 ]]; then
     echo 'usage: bash ci/check_formal.sh /path/to/anthropics-rattle' >&2
@@ -15,9 +15,11 @@ if [[ $ANTT_BIN != /* || ! -x $ANTT_BIN ]]; then
 fi
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
-export RATTLE_BIN="$work/replay"
+export RATTLE_BIN="${TRITON_GUARD_REPLAY_OUT:-$work/replay}"
 bash rattle/check.sh "$upstream"
 TRITON_GUARD_REPLAY_OUT="$RATTLE_BIN" bash rattle/replay.sh "$upstream"
-sha256sum rattle/src/lib.rt rattle/proofs/Lib.antt "$ANTT_BIN" "$RATTLE_BIN"
+sha256sum rattle/src/lib.rt rattle/proofs/Lib.antt rattle/theory/src/Lib.antt \
+    rattle/replay/src/main.rt "$upstream/rattle/build/rattle" "$ANTT_BIN" "$RATTLE_BIN"
+PYTHONPATH=src python3 -B -m unittest discover -s tests -p 'test_layout_proof.py' -v
 python3 -Bu ci/check_proofs.py
 python3 -Bu ci/check_models.py --require-formal --all-captures

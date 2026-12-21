@@ -11,6 +11,10 @@ certificates from the original JSONL. Supply the same independent
 `--coverage` file to both commands when using a plan. Keep a separate
 recording, pin the verifier version and rebuild after template changes.
 A trace proof and a reduced failure certificate have different formats.
+Earlier development certificates using schema 2 also need re-export
+because the decision stream now includes ticket identities, row bases,
+step order and schedule checks. Rebuild the Rattle driver from the same
+source as the Python package before requesting formal verification.
 
 The new gate expects a clean recording by default. Set `--expect` to
 a specific diagnostic only for a negative test. Exit 0 requires both a

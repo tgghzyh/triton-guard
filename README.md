@@ -8,7 +8,7 @@ the decisions with Rattle functions whose contracts are checked separately.
 
 [中文](README.zh-CN.md) · [Quick start](#quick-start) · [Formal checks](docs/trace-proofs.md) · [Architecture](docs/architecture.md) · [Experiments](docs/evidence.md) · [CI](docs/ci.md) · [Changes](CHANGELOG.md)
 
-[Verification record](docs/results/verification-2.md) · **34 Rattle contracts** · **12 GPUs** · **20 vLLM generation traces replayed**
+[Verification record](docs/results/verification-2.md) · **62 Rattle contracts** · **Archived writes from 12 GPUs** · **20 vLLM generation traces replayed**
 
 ## Quick start
 
@@ -73,6 +73,17 @@ functions. The recorder, Python extraction and toolchain remain trusted.
 | [A prefix surviving multiple appends](docs/prefix-model.md) | `prefix` | `prefix-overwrite` |
 | [Ownership, reuse and copied words](docs/ownership-model.md) | `ownership` | `copy-mismatch` |
 | [Accepted paths and final state](docs/speculation-model.md) | `speculation` | `invalid-path` or `stale-source` |
+| [Write tickets, cancellation and late callbacks](docs/ticket-model.md) | `tickets` | `duplicate-complete` or `pending-write` |
+
+For a single tensor view, [check the layout](docs/layout-contracts.md)
+with the same driver. This example finds a different row pitch at row 1.
+The command exits 1 with `kind=layout` and `rattle=passed` when both
+implementations identify the same fault. It does not allocate a tensor.
+
+```sh
+triton-guard check --rows 2 --cols 2 --stride 2 --kernel-stride 4 \
+  --storage 5 --rattle "$RATTLE_BIN" --json
+```
 
 Use [reduced failure certificates](docs/proofs.md) to share a smaller
 reproducer for a specific disagreement.

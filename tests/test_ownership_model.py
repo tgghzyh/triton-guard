@@ -46,15 +46,17 @@ def replay(events, ordered):
             raise ValueError(f"unexpected call, expected {name}{values}")
         return result
 
-    bind(events, take)
+    verdict = bind(events, take)
     if next(stream, None) is not None:
         raise ValueError("unused calls")
+    return verdict
 
 
 def analyze(events):
     result = ownership_model.analyze(events)
     if result["kind"] != "incomplete":
-        replay(events, result["calls"])
+        if replay(events, result["calls"]) != (result["kind"], result["step"]):
+            raise ValueError("ownership diagnosis disagrees with the wire")
     return result
 
 
@@ -65,7 +67,9 @@ class TestOwnershipModel(unittest.TestCase):
         got = analyze(good)
         self.assertEqual(got["kind"], "ok")
         for name, _, value in got["calls"]:
-            if name.startswith("owner_"):
+            if name in ("owner_issue", "cow_issue"):
+                self.assertEqual(value, 0)
+            elif name.startswith("owner_") and name != "owner_post":
                 self.assertIs(type(value), int)
                 self.assertLess(value, 2**32)
             else:
@@ -95,9 +99,18 @@ class TestOwnershipModel(unittest.TestCase):
                 ([3, 1, 1, 1, 1, 1], 1),
             ],
         )
+        self.assertEqual(
+            calls(got, "detach_commit"),
+            [([5, 2, 2, 2, 2, 1, 0, 1, 1, 0, 2, 2], True)],
+        )
         got = analyze(bad)
         self.assertEqual((got["kind"], got["step"]), ("copy_mismatch", 2))
-        self.assertEqual(got["calls"][-1], ("cow", [5, 2, 42, 42, 0], False))
+        self.assertEqual(got["calls"][-3], ("cow_issue", [42, 42, 0], 2))
+        self.assertEqual(got["calls"][-2], ("cow", [5, 2, 42, 42, 0], False))
+        self.assertEqual(
+            calls(got, "detach_commit"),
+            [([5, 2, 2, 2, 2, 1, 0, 1, 1, 0, 2, 1], False)],
+        )
         self.assertIn("0 < 42", got["goals"])
 
     def test_late_write_preserves_scheduled_ticket(self):
@@ -111,6 +124,89 @@ class TestOwnershipModel(unittest.TestCase):
         self.assertEqual(result["kind"], "stale_write")
         self.assertEqual(result["calls"][-1], ("writable", [1, 2, 1, 0, 0], False))
         self.assertIn("1 < 2", result["goals"])
+
+    def test_diagnostic_precedence_and_closed_world(self):
+        current = event("alloc", generation=7)
+        dropped = event("release", generation=7)
+        shared = event("share", "r1", generation=7)
+        # A stale access may also name a non-holder on a frozen page.
+        # The generation comparison wins. Reuse checks busy before stale.
+        for history, op, code, expected in [
+            ([current], event("alloc", "r1", generation=7), 1, "busy"),
+            (
+                [current, dropped],
+                event("alloc", "r1", generation=7),
+                2,
+                "stale_generation",
+            ),
+            (
+                [current, dropped],
+                event("read", "r1", generation=6),
+                2,
+                "stale_generation",
+            ),
+            ([current, shared], event("write", "r2", generation=6), 3, "stale_write"),
+            ([current, dropped], event("write", "r1", generation=7), 4, "released"),
+            ([current, shared], shared, 5, "duplicate_share"),
+            ([current, shared], event("write", "r2", generation=7), 6, "not_holder"),
+            (
+                [current, shared, dropped],
+                event("write", "r1", generation=7),
+                7,
+                "shared_write",
+            ),
+        ]:
+            with self.subTest(code=code):
+                events = history + [op | {"step": 3}]
+                result = analyze(events)
+                self.assertEqual(calls(result, "owner_issue")[-1][1], code)
+                self.assertEqual(replay(events, result["calls"]), (expected, 3))
+
+    def test_relabelled_failure_does_not_change_bound_issue(self):
+        events = list(read_events(EXAMPLES / "ownership-model-fault.jsonl"))
+        calls_ = analyze(events)["calls"]
+        self.assertEqual(replay(events, calls_), ("copy_mismatch", 2))
+        self.assertNotEqual(replay(events, calls_), ("source_changed", 2))
+        for name, replacement in (
+            ("cow_issue", 0),
+            ("cow_issue", 3),
+            ("detach_commit", True),
+        ):
+            with self.subTest(name=name, replacement=replacement):
+                altered = calls_.copy()
+                pos = max(i for i, call in enumerate(altered) if call[0] == name)
+                altered[pos] = (name, altered[pos][1], replacement)
+                with self.assertRaises(ValueError):
+                    replay(events, altered)
+
+    def test_detach_carries_both_page_results(self):
+        events = [event("alloc"), event("share", "r1"), detach("r1")]
+        ordered = analyze(events)["calls"]
+        name, values, answer = ordered[-1]
+        self.assertEqual((name, answer), ("detach_commit", True))
+        for i in range(len(values)):
+            with self.subTest(position=i):
+                wrong = values.copy()
+                wrong[i] += 1
+                with self.assertRaisesRegex(ValueError, "expected detach_commit"):
+                    replay(events, ordered[:-1] + [(name, wrong, True)])
+        with self.assertRaisesRegex(ValueError, "atomic detach"):
+            replay(events, ordered[:-1] + [(name, values, False)])
+
+    def test_large_copy_stops_at_the_obligation_limit(self):
+        words = [0] * 40000
+        item = detach() | dict(
+            words=len(words), before=words, retained=words, copied=words
+        )
+        with self.assertRaisesRegex(ValueError, "too many ownership obligations"):
+            analyze([event("alloc"), item])
+        # A short counterexample still fits when the first word differs.
+        item["copied"] = [1, *words[1:]]
+        self.assertEqual(analyze([event("alloc"), item])["kind"], "copy_mismatch")
+
+    def test_growth_limit_in_metadata_only_recordings(self):
+        with self.assertRaisesRegex(ValueError, "too many ownership obligations"):
+            analyze([event("alloc"), *([event("read")] * 12000)])
 
     def test_all_two_reader_write_permissions(self):
         for shared in (False, True):
@@ -287,7 +383,7 @@ class TestOwnershipModel(unittest.TestCase):
         ordered = analyze(events)["calls"]
         # The second detach must compare the previous snapshot even when
         # it produces an identical call. A set of commands loses this fact.
-        self.assertEqual(ordered[-1], ordered[-2])
+        self.assertEqual(ordered[-5:-3], ordered[-3:-1])
         for i in range(len(ordered)):
             with self.subTest(drop=i), self.assertRaises(ValueError):
                 replay(events, ordered[:i] + ordered[i + 1 :])
@@ -309,7 +405,8 @@ class TestOwnershipModel(unittest.TestCase):
             ("owner_stamp", 2, "allocation tag"),
             ("owner_refs", 2, "reference conservation"),
             ("owner_member", 0, "reference conservation"),
-            ("owner_frozen", 1, "expected owner_refs"),
+            ("owner_frozen", 1, "expected owner_post"),
+            ("owner_post", False, "inconsistent ownership post-state"),
         ):
             i = next(i for i, call in enumerate(ordered) if call[0] == target)
             cmd, args, _ = ordered[i]
@@ -319,12 +416,12 @@ class TestOwnershipModel(unittest.TestCase):
                 replay(events, forged)
 
         # Even a coordinated change preserving local conservation must
-        # match the inputs of the next operation on this page.
+        # match the postcondition of this operation.
         forged = [
             (cmd, args, 0 if cmd in ("owner_refs", "owner_member") else output)
             for cmd, args, output in ordered[:4]
         ]
-        with self.assertRaisesRegex(ValueError, "expected owner_refs"):
+        with self.assertRaisesRegex(ValueError, "expected owner_post"):
             replay(events, [*forged, *ordered[4:]])
 
     def test_dirty_source_and_copy_word_positions(self):
@@ -345,6 +442,9 @@ class TestOwnershipModel(unittest.TestCase):
                     expected = "copy_mismatch"
                     break
             self.assertEqual(result["kind"], expected)
+            args, committed = calls(result, "detach_commit")[0]
+            self.assertIs(committed, expected == "ok")
+            self.assertEqual(args[-1], 2 if committed else i)
             if expected != "ok":
                 self.assertIn(f"word {i} ", result["detail"])
 
@@ -353,7 +453,8 @@ class TestOwnershipModel(unittest.TestCase):
         other = detach(target=3, word=99)
         result = analyze([*events, other])
         self.assertEqual(result["kind"], "source_changed")
-        self.assertEqual(result["calls"][-1], ("cow", [5, 3, 42, 99, 99], False))
+        self.assertEqual(result["calls"][-2], ("cow", [5, 3, 42, 99, 99], False))
+        self.assertEqual(calls(result, "detach_commit")[-1][0][-2:], [1, 0])
         self.assertEqual(analyze([*events, event("write")])["kind"], "shared_write")
         self.assertEqual(analyze([*events, event("read", "r1")])["kind"], "not_holder")
         # A different generation establishes a fresh baseline.

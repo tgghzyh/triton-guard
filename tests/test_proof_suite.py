@@ -25,6 +25,9 @@ CASES = (
     ("ownership", "lifetime", "stale_write"),
     ("speculation", "speculation-model-path", "path"),
     ("speculation", "rollback", "stale_source"),
+    ("tickets", "tickets", "ok"),
+    ("tickets", "tickets-reuse", "pending_write"),
+    ("tickets", "tickets-duplicate", "duplicate_complete"),
 )
 
 
@@ -37,6 +40,9 @@ class TraceSuiteTests(unittest.TestCase):
             ("copy-mismatch", "ownership-model-fault"),
             ("invalid-path", "speculation-model-path"),
             ("stale-source", "rollback"),
+            ("tickets", "tickets"),
+            ("pending-write", "tickets-reuse"),
+            ("duplicate-complete", "tickets-duplicate"),
             ("prefix-overwrite", "prefix-model-bad"),
         ]:
             target = self.root / sample

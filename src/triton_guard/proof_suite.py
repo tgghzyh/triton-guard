@@ -10,8 +10,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 
-from . import ownership_model, prefix_model, speculation_model
+from . import ownership_model, prefix_model, speculation_model, ticket_model
 from ._binding import bind_calls, check_plan, write_slots
+from ._claim_binding import bind_claims
+from ._coverage_binding import bind_coverage
 from .certificates import _HEADER
 from .proof import _check_antt, _invoke, _json, _read
 from .repro import _recording_digest
@@ -21,12 +23,15 @@ MODELS = {
     "prefix": prefix_model.analyze,
     "ownership": ownership_model.analyze,
     "speculation": speculation_model.analyze,
+    "tickets": ticket_model.analyze,
 }
 
 _Call = tuple[str, tuple[int, ...], bool | int]
 # A known true and false control for every Boolean contract. A successful
 # trace alone cannot distinguish the correct driver from a constant answer.
 _CONTROLS: dict[str, tuple[tuple[int, ...], tuple[int, ...]]] = {
+    "layout_inside": ((3, 2, 5, 12), (3, 2, 5, 11)),
+    "layout_boundary": ((4, 32, 536870912), (4, 32, 536870911)),
     "transition": ((0, 1, 2, 2, 3, 0, 0), (0, 1, 2, 2, 3, 0, 1)),
     "conflict": (
         (4, 0, 1, 2, 2, 2, 2, 0, 1, 0, 1, 2),
@@ -45,8 +50,23 @@ _CONTROLS: dict[str, tuple[tuple[int, ...], tuple[int, ...]]] = {
     "newer": ((7, 8), (8, 7)),
     "earlier": ((9, 1, 9, 0), (9, 1, 9, 1)),
     "live_slot": ((1, 8, 4, 11), (1, 8, 4, 12)),
+    "draft_parent": ((4, 2, 1), (4, 2, 3)),
+    "finish_round": ((2, 3, 2, 1), (2, 3, 2, 0)),
+    "path_seen": ((0, 2, 2), (0, 3, 2)),
+    "mapped": ((6, 6, 7, 1, 4, 2, 1, 8, 2, 6), (6, 6, 7, 1, 4, 2, 1, 8, 3, 6)),
+    "ordered": ((0, 1), (0, 0)),
+    "event_order": ((4, 4, 0), (4, 4, 1)),
+    "snapshot_extent": ((2, 2, 2, 2, 2), (2, 1, 1, 1, 1)),
+    "owner_post": ((2, 2, 1, 1, 1, 0, 1), (2, 2, 1, 1, 1, 0, 0)),
+    "detach_commit": (
+        (5, 2, 7, 7, 2, 1, 0, 1, 1, 0, 2, 2),
+        (5, 2, 7, 7, 2, 1, 0, 1, 1, 0, 2, 1),
+    ),
 }
 _NUMERIC: dict[str, tuple[tuple[tuple[int, ...], int], tuple[tuple[int, ...], int]]] = {
+    "layout_first": (((1, 1, 2, 32), 0), ((3, 2**30, 2**30, 32), 2)),
+    "layout_kind": (((2, 1, 2, 32, 2), 2), ((2, 1, 2**31, 32, 2), 3)),
+    "layout_last_safe": (((1, 64), 2**63 - 1), ((2**31, 32), 0)),
     "slot": (((0, 4, 0), 0), ((2, 4, 1), 9)),
     "owner_stamp": (((1, 0, 7, 8), 8), ((1, 1, 7, 8), 2**32)),
     "owner_refs": (((1, 9, 9, 1, 0, 0), 2), ((1, 9, 9, 1, 1, 0), 2**32)),
@@ -63,9 +83,53 @@ _NUMERIC: dict[str, tuple[tuple[tuple[int, ...], int], tuple[tuple[int, ...], in
     "remaps": (((0, 0, 0, 0), 1), ((0, 0, 0, 1), 0)),
     "hits": (((2, 1, 5, 4), 5), ((2, 3, 5, 3), 2)),
     "consume": (((0, 2, 0, 5, 5, 2, 2), 1), ((0, 2, 0, 5, 5, 2, 1), 0)),
+    "owner_issue": (((4, 1, 7, 8, 1, 0, 0), 3), ((1, 1, 8, 8, 1, 1, 0), 5)),
+    "cow_issue": (((42, 42, 0), 2), ((42, 0, 0), 1)),
+    "open_round": (
+        ((0, 0, 0, 8, 1, 8, 8, 4), 8),
+        ((1, 1, 7, 13, 2, 8, 8, 8), 2**64 - 1),
+    ),
+    "location": (((1, 8, 4, 8), 1), ((1, 8, 4, 12), 2**32)),
+    "protect": (((0, 7, 1, 4), 3), ((2, 4, 1, 4), 2)),
+    "diagnosis": (((6, 6, 0, 0), 0), ((6, 6, 1, 1), 2)),
+    "planned_row": (((2, 4, 4, 6, 9, 6, 9), 5), ((2, 4, 4, 6, 9, 7, 10), 2**32)),
+    "ticket_step": (((1, 2, 0, 0, 5, 5, 7, 7), 2), ((2, 2, 0, 0, 5, 5, 7, 7), 9)),
+    "ticket_count": (((1, 0), 1), ((2, 0), 2**32)),
+    "ticket_fence": (((0, 0), 0), ((0, 1), 2)),
+    "ticket_link": (((1, 2, 11, 11, 9, 3), 3), ((1, 2, 12, 11, 9, 3), 2**32)),
+    "round_issue": (
+        ((8, 1, 8, 2, 2, 7, 7, 0, 0, 0), 0),
+        ((8, 2, 8, 2, 2, 7, 7, 0, 0, 0), 1),
+    ),
+    "edge_issue": (((4, 2, 1, 1), 0), ((4, 2, 1, 2), 2)),
+    "copy_issue": (((3, 3, 0, 7, 1, 7), 0), ((3, 2**32, 0, 7, 1, 6), 2)),
 }
-_WIDE_RESULTS = {"slot", "select", "owner_stamp", "owner_refs", "hits", "remaps"}
-_WIDE_ARGS = {"copy": 5, "live_slot": 3, "commit": 10}
+_WIDE_RESULTS = {
+    "layout_last_safe",
+    "slot",
+    "select",
+    "owner_stamp",
+    "owner_refs",
+    "hits",
+    "remaps",
+    "open_round",
+    "location",
+    "ticket_count",
+    "ticket_link",
+    "planned_row",
+}
+_WIDE_ARGS = {
+    "round_issue": (0,),
+    "copy_issue": (1,),
+    "layout_inside": (3,),
+    "layout_kind": (4,),
+    "copy": (5,),
+    "live_slot": (3,),
+    "commit": (10,),
+    "location": (3,),
+    "ordered": (0, 1),
+    "mapped": (9,),
+}
 _MAX_DISTINCT = 8192
 _BATCH = 128
 
@@ -142,7 +206,7 @@ def _decision(name: str, args: list[int], answer: int | bool) -> _Call:
     if len(args) != arity:
         raise ValueError(f"wrong number of arguments for {name}")
     for i, arg in enumerate(args):
-        bits = 64 if _WIDE_ARGS.get(name) == i else 32
+        bits = 64 if i in _WIDE_ARGS.get(name, ()) else 32
         if type(arg) is not int or not 0 <= arg < 1 << bits:
             raise ValueError(f"{name} argument {i} does not fit u{bits}")
     return name, tuple(args), answer
@@ -181,9 +245,20 @@ def _derive_trace(
     if _recording_digest(events) != digest:
         raise ValueError("extraction changed the recording")
     calls = [_decision(*c) for c in result["calls"]]
-    failed_at = bind_calls(model, events, calls)
-    if failed_at != result["step"] or (failed_at is None) != (result["kind"] == "ok"):
+    outcome = bind_calls(model, events, calls)
+    if outcome != (result["kind"], result["step"]):
         raise ValueError("Rattle decisions disagree with the reported outcome")
+    history_end = len(calls)
+    for i in range(1, len(events)):
+        if len(calls) >= 65536:
+            raise ValueError("too many events for one proof")
+        previous, current = events[i - 1]["step"], events[i]["step"]
+        consecutive = model == "prefix"
+        if previous > current or (consecutive and previous + 1 != current):
+            raise ValueError("inconsistent recorded step order")
+        calls.append(
+            _decision("event_order", [previous, current, int(consecutive)], True)
+        )
     if model == "prefix":
         for slot_args, physical in write_slots(events):
             if len(calls) >= 65536:
@@ -194,11 +269,15 @@ def _derive_trace(
         if Path(coverage).is_file() and Path(coverage).samefile(recording):
             raise ValueError("coverage needs a separate scheduler plan")
         plan_sha, schedule = check_plan(Path(coverage), model, events)
-        calls.extend(_decision("consume", args, end) for args, end in schedule)
+        calls.extend(_decision(*command) for command in schedule)
+    bind_coverage(model, events, calls[history_end:], coverage, plan_sha)
+    if _recording_digest(events) != digest:
+        raise ValueError("coverage extraction changed the recording")
     # Preserve every occurrence, including repeated equal values. AnTT can
     # share a fact across uses. Record the ordered references to that fact.
     indexes: dict[str, int] = {}
-    order = [indexes.setdefault(goal, len(indexes)) for goal in result["goals"]]
+    goals = bind_claims(calls, result["goals"])
+    order = [indexes.setdefault(goal, len(indexes)) for goal in goals]
     claims = list(indexes)
     if len(calls) > 65536 or max(len(set(calls)), len(claims)) > _MAX_DISTINCT:
         raise ValueError(
@@ -340,7 +419,7 @@ def check_proof(
         if rattle:
             for batch, (args, expected) in enumerate(_batches(calls)):
                 code, output = _invoke(rattle, args, work)
-                if code or output.splitlines() != expected:
+                if code or output != "\n".join(expected):
                     r = "failed"
                     errors.append(f"Rattle disagreement in batch {batch} (exit {code})")
                     break

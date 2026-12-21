@@ -2,47 +2,66 @@
 
 ## What the library guarantees
 
-The [Rattle library](../../rattle/src/lib.rt) checks 34 total functions.
+The [Rattle library](../../rattle/src/lib.rt) checks 62 total functions.
 For example, a successful speculative commit requires the matching
 owner, phase, generation, source tag and physical slot of a live terminal
 node. Reusing a page changes its tag only after its reference count
 reaches zero. The [contracts](../../rattle/README.md) state the precise
 domains. The [standalone theory](../../rattle/theory/src/Lib.antt) has
-28 accepted declarations and zero holes. Its induction results include
+43 accepted declarations and zero holes. Its induction results include
 reference conservation, persistent read-only state, strictly increasing
-epochs, retained slots and walking the accepted path back to the root.
+epochs, retained slots, ancestry of the accepted path, disjoint packed
+slices and conservation of outstanding write tickets. A terminal ticket
+cannot complete a second time under the stated transition assumptions.
 
 ## Toolchain and controls
 
 The x86-64 Linux build used
 [the pinned source](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56).
-The compiler was previously bootstrapped from this source with identical
-stage 4 and stage 5 outputs. A fresh checkout and a new Bazel output
-root reused that compiler and the external dependency downloads.
-With upstream checked archives disabled, Bazel checked the standard
-library, project library and executable. The final project build in
-this workspace used the same standard library. Both project targets
-specify `proved = True`. The argument parser and output formatting in the
-driver lack a functional specification.
+A [cold build](../cold-build.md) used a new Ubuntu 24.04 environment,
+Rust nightly 2026-08-15, Bazel 9.3.1, a fresh Bazel output root and 21
+verified registry archives from the original AnTT lock. The independent
+GNU AnTT build ran with `--release --locked --offline`, including
+`mimalloc 0.1.52` and `libmimalloc-sys 0.1.49`. The upstream musl
+bootstrap uses its own allocator.
+
+The compiler started without a seed binary. Stage 1 first stopped at
+the default 7,023 MiB process limit while evaluating `Ends`. The reference
+script resumed in the same work directory with a 14 GiB process limit
+and two jobs, using temporary swap. All 2,679 MIR batches and 418 code
+pieces completed. Both the skipped paths and uncompiled functions matched
+the upstream lists. Stages 4 and 5 compared equal byte for byte.
+The original source checkout had no tracked changes. Compiler hashes
+differ from the earlier build. The builds embed different dependency
+paths for vendored and registry sources. This record establishes stage
+equality within this build only.
+
+Bazel checked the application with the upstream prechecked archives
+disabled. Both project targets specify `proved = True`. The argument
+parser and output formatting lack a functional specification.
 
 | Input or output | SHA-256 |
 | --- | --- |
-| Library source | `f94e52a882b5cde6eafd53e99476c131ac0bf092ffb941add10769cbcef92525` |
-| Rattle compiler | `f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0` |
-| AnTT, upstream bootstrap build | `23f542f3dec39b337d6ee1651846a0eb1aef09c70cf72dfded49ebf8b9834509` |
-| Compiled replay executable | `1e4290b7fc23c0cce9726778c41cdba7d226191f2b9fbdb34393d06e002a22bb` |
+| Library source | `e1cfda43cef97565e05eb1b281c3ef3ecfe492db10893c7388ca520733e33575` |
+| Replay source | `7076de6ac41063b0a88cb9f4c24b06c76fd72ab19f0032aeff823ab250cab20f` |
+| Standalone theory | `d33e8fcb2cf415fc15c161748f0419ca97cae99df20bdd2cc72af3222f56160f` |
+| Rattle compiler | `d1f3a4fe775e090cf5aea9930d5a35e694679372661772f3e90e0321d9f6937f` |
+| AnTT, standalone GNU build | `e744ef00f5e4636d4618052cde94434d1ac89df1df5c78fa754c0e29a6ef7176` |
+| AnTT, upstream musl bootstrap | `fcdb8d256ba3168ce69c861e425fd66848540492b8bab8c12db5ea1330974799` |
+| Compiled replay executable | `296de072fb8a1ef25493088fdd5fe0775c90322ec100efcc8c885f71cfcf3f50` |
 
-The compiler checked the unmodified library and rejected a separate
-[incorrect implementation](../../rattle/check.sh) for each function at
-its named return goal. The final mutation pass invoked the compiler
-directly against 41 hash-checked logic inputs. The [theory checks](../../rattle/theory/check.sh)
-rejected eleven false claims. The compiled executable matched 62 earlier
-controls and [143 history controls](../../rattle/replay/model-cases.json).
+The original library passed. Each of the 62 [deliberate mutations](../../rattle/check.sh)
+failed at the named function's return goal. The [theory checks](../../rattle/theory/check.sh)
+rejected 17 false claims, and five more mutations of generated projects
+failed at the intended facts. The compiled driver matched 68 fixture and
+boundary comparisons, [412 history controls](../../rattle/replay/model-cases.json)
+and [73 layout controls](../../rattle/replay/layout-cases.json).
 The [1.2 verification record](proofs.txt) covers the earlier interface.
 
 ## Actual GPU writes
 
-On two machines with a combined four NVIDIA A10 and eight NVIDIA GeForce
+The first check generated new proofs offline from the archived observations.
+In the original experiment on two machines with a combined four NVIDIA A10 and eight NVIDIA GeForce
 RTX 3080 GPUs, each device ran four pairs of small workloads. PyTorch was
 2.14.0+cu130, Triton 3.8.0 and vLLM 0.35.0rc1.dev861+gcf8d44537.
 The SGLang example loaded the hash-checked Mamba kernel at revision
@@ -58,28 +77,43 @@ inputs with controlled faults. No throughput or accuracy comparison is implied.
 
 All 96 recordings matched their independently specified outcomes and
 [plans](../../examples/plans) in offline reconstruction, AnTT and compiled
-Rattle replay. This included 3,084 ordered calls and 2,388 per-trace
+Rattle replay. This included 6,444 ordered calls and 5,388 per-trace
 arithmetic facts. Repetitions produced the same six JSONL streams across
 cards. PyTorch and vLLM used identical prefix schedules. The
 [archived streams](cuda-history) include each distinct trace once.
+
+### Fresh device repeat
+
+After the cold build, the same four workload pairs ran again on two A10
+and four RTX 3080 devices on one idle node. An independent preflight on
+the other node detected a new workload and skipped execution there.
+The six participating devices produced 48 new recordings, with 24 clean
+results, 12 prefix overwrites, six copy mismatches and six stale sources.
+All 48 JSONL files matched their archived counterparts byte for byte.
+The rebuilt tools checked 3,222 ordered decisions and 2,694 arithmetic
+facts against the plans. These are repeated measurements of the same
+six event streams.
 
 ## Offline reproduction
 
 Use the [toolchain instructions](../trace-proofs.md#build-and-check-the-tools)
 to build and check the library. With both absolute tool paths exported,
 run `python ci/check_models.py --all-captures --require-formal`. It checks
-the following 36 recordings. Decisions count every occurrence. Claims
+the following 39 recordings. Decisions count every occurrence. Claims
 count distinct facts within each recording.
 
 | Inputs | Recordings | Decisions | Claims |
 | --- | ---: | ---: | ---: |
-| Three models, clean and fault fixtures | 10 | 206 | 211 |
-| CUDA histories with independent plans | 6 | 183 | 140 |
-| A10 boundary generation workload | 10 | 6,230 | 2,850 |
-| A10 short generation workload | 10 | 2,650 | 1,900 |
-| Total | 36 | 9,269 | 5,101 |
+| Four models, clean and fault fixtures | 13 | 567 | 374 |
+| CUDA histories with independent plans | 6 | 367 | 297 |
+| A10 boundary generation workload | 10 | 13,950 | 9,560 |
+| A10 short generation workload | 10 | 5,340 | 3,660 |
+| Total | 39 | 20,224 | 13,891 |
 
-All 36 results matched. The [20 A10 generation traces](../vllm-runs.md)
+All 39 results matched. Of these, 27 were expected to be clean and 12
+had a specific expected diagnostic. The six CUDA histories above are
+also present in the 96 per-device recordings. The two counts overlap.
+The [20 A10 generation traces](../vllm-runs.md)
 contain 900 nonempty resumes and record planned writes. The CUDA
 experiments separately checked actual buffer values. Each proof concerns
 the supplied evidence. Neither the recorder, Python extraction, driver

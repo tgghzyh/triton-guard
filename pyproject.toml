@@ -49,6 +49,9 @@ packages = ["src/triton_guard"]
 "examples/speculation-model.jsonl" = "triton_guard/_examples/speculation-model.jsonl"
 "examples/speculation-model-path.jsonl" = "triton_guard/_examples/speculation-model-path.jsonl"
 "examples/rollback.jsonl" = "triton_guard/_examples/rollback.jsonl"
+"examples/tickets.jsonl" = "triton_guard/_examples/tickets.jsonl"
+"examples/tickets-duplicate.jsonl" = "triton_guard/_examples/tickets-duplicate.jsonl"
+"examples/tickets-reuse.jsonl" = "triton_guard/_examples/tickets-reuse.jsonl"
 "docs/results/vllm-short" = "triton_guard/_runs/short"
 "docs/results/vllm-boundary" = "triton_guard/_runs/boundary"
 

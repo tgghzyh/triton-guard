@@ -16,6 +16,7 @@ from .certificates import export_certificates
 from .continuity import check_continuity
 from .inspection import TRACE_CHECKERS, inspect_trace
 from .layout import check_layout
+from .layout_proof import verify_layout
 from .paged import check_paged_kv
 from .perf import compare_performance
 from .proof import export_proof, verify_proof
@@ -35,6 +36,9 @@ _SAMPLES = {
     "speculation": "speculation-model",
     "invalid-path": "speculation-model-path",
     "stale-source": "rollback",
+    "tickets": "tickets",
+    "duplicate-complete": "tickets-duplicate",
+    "pending-write": "tickets-reuse",
 }
 
 
@@ -77,11 +81,21 @@ def _demo(args: argparse.Namespace) -> int:
 
 
 def _check(params: dict[str, Any], as_json: bool) -> int:
-    result = check_layout(**params)
+    rattle = params.pop("rattle", None)
+    result = (
+        check_layout(**params)
+        if rattle is None
+        else verify_layout(**params, rattle=rattle)
+    )
     if as_json:
-        print(json.dumps(result.as_dict()))
+        data = result.as_dict()
+        if rattle is not None:
+            data["rattle"] = "passed"
+        print(json.dumps(data))
     else:
         print(result)
+        if rattle is not None:
+            print("Rattle replay matched the layout finding.")
         bounds = "inside" if result.all_in_bounds else "outside"
         print(f"Exact offsets: {bounds} the {result.storage}-element storage")
         if not result.product_fits:
@@ -241,6 +255,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     check.add_argument(
         "--storage", type=int, help="Elements available from the view origin"
+    )
+    check.add_argument(
+        "--rattle",
+        type=Path,
+        help="Replay with a trusted Rattle driver at this absolute path",
     )
     check.add_argument("--json", action="store_true")
     checks: dict[str, tuple[Callable[..., Any], str]] = {

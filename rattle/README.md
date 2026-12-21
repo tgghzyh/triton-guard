@@ -22,7 +22,7 @@ A kernel that uses the live width as its pitch starts it at element 2.
 Both addresses fit in memory, so a bounds check alone misses the error.
 
 This small [Rattle](https://github.com/anthropics/rattle) library states
-34 contracts for address arithmetic, page history and snapshot selection.
+62 contracts for address arithmetic, page history and snapshot selection.
 Layout offsets count **elements**.
 Rows start at zero, the innermost stride is one and dimensions are `u32`.
 Here `stride` is the physical distance between row starts and `pitch` is
@@ -42,7 +42,7 @@ the distance the kernel uses.
 | `generation_matches` | A producer generation and a current generation supplied by the caller | Accepts exactly the current generation. |
 | `copy_matches` | The final accepted node is known and below capacity | Accepts a copy exactly when both its physical slot and producer generation match. |
 
-The trace models add 23 functions. Most arguments are unsigned 32-bit
+The trace models share the following primitives. Most arguments are unsigned 32-bit
 values. Observed physical slots can span the entire unsigned 64-bit range.
 An equal generation identifies one allocation in a pool. A write requires
 an exclusive, writable page. For a detach, supply the entire observed
@@ -73,6 +73,20 @@ copy range. Parent codes use zero for the pre-draft state.
 | `prefix_hit_total` | Add the length of the write interval intersecting the retained region. |
 | `prefix_earlier` | Compare two writes by step, then by recorded slot index. |
 | `consume_record` | Advance by one only within the planned event count and at the expected position, step and width. |
+
+Additional contracts bind these decisions to the recorded values and
+distinguish faults that occur at the same step. Each name links through
+the model guide to the corresponding inputs.
+
+| Model | Functions | Property |
+| --- | --- | --- |
+| [Prefix](../docs/prefix-model.md) | `prefix_protected`, `prefix_mapped`, `prefix_ordered`, `prefix_diagnosis` | Compute the protected width, check logical and physical coordinates, order slots strictly and prioritize prefix length, page change and overwrite faults. |
+| [Ownership](../docs/ownership-model.md) | `owner_issue`, `cow_issue`, `owner_post`, `detach_commit` | Distinguish ownership and copy faults, validate post-state membership and require a complete detach. |
+| [Speculation](../docs/speculation-model.md) | `open_round`, `draft_parent`, `finish_round`, `draft_location`, `path_seen` | Establish each row base, parent order, closure, live address and membership in the accepted path. |
+| Speculation | `round_issue`, `edge_issue`, `copy_issue` | Bind resolution and closure to the open row even on an empty path. Separate node and ancestry faults and order address and generation diagnostics. |
+| [Tickets](../docs/ticket-model.md) | `ticket_link`, `ticket_step`, `ticket_count`, `ticket_fence` | Match the ID and original event index, distinguish cancellation from completion, maintain counts and block page operations until writes drain. |
+| [Coverage](../docs/trace-proofs.md#check-an-independent-schedule) | `planned_row`, `snapshot_extent`, `event_order` | Match each alias and logical slice, check all three snapshot lengths and validate step order. |
+| [Layouts](../docs/layout-contracts.md) | `layout_inside`, `layout_last_safe`, `layout_boundary`, `layout_first`, `layout_kind` | Check the storage bound, signed limit and adjacent products, then return the first offending row and its cause. |
 
 The [sequence lemmas](theory/src/Lib.antt) connect adjacent transitions.
 `reference_balance` counts gains and losses over a finite history.
@@ -121,7 +135,7 @@ bash rattle/theory/check.sh ../anthropics-rattle/antt/target/release/antt
 ```
 
 The script runs `antt check --no-cache rattle/theory/src` and then checks
-eleven separate copies containing false claims. Examples include a
+seventeen separate copies containing false claims. Examples include a
 touching interval treated as an overlap, a stale generation treated as
 current and a sibling treated as the accepted parent. Each check must
 reject the specific claim. The project needs only AnTT's
@@ -163,7 +177,7 @@ Use an isolated x86-64 Linux machine with AVX2, GCC, Rustup, Bazelisk
 installed as `bazel`, and the other
 [upstream build prerequisites](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/README.md#building-from-source).
 Upstream estimates 4–6 hours on 12 cores with 32 GiB RAM for the initial
-bootstrap. Reuse the checkout from the previous step.
+bootstrap. Reuse the checkout from the previous step or follow the [cold build guide](../docs/cold-build.md).
 
 ```sh
 (cd ../anthropics-rattle/antt && rustup target add x86_64-unknown-linux-musl)
@@ -173,7 +187,7 @@ bash rattle/check.sh ../anthropics-rattle
 
 For later runs only the last command is needed. The script copies the
 library into a temporary package in the writable Rattle checkout. It
-builds the library with proofs enabled and checks 34 independent
+builds the library with proofs enabled and checks 62 independent
 changes. For example, relaxing the strict step comparison allows a write
 in the owner's previous step. Comparing the retained word twice loses the
 check on the destination. Dropping the equality on the last accepted
@@ -194,15 +208,16 @@ bash rattle/replay.sh ../anthropics-rattle examples/views.jsonl
 
 The script builds a separate [Rattle driver](replay/src/main.rt) linked
 with the same `rowguard` library. The [Python comparator](replay/compare.py)
-passes the five numeric arguments from each [bundled case](../src/triton_guard/cases.json)
-before and after its fix. Expected outcomes stay in Python. The executable
-computes the following values for comparison with the fixture and Python API.
+checks each [bundled case](../src/triton_guard/cases.json) before and after
+its fix. The driver computes the first failing row and diagnosis, checks
+both storage extents and returns the signed product limit. For a representable
+first overflow it checks the products at that row and the previous one.
+For a failure it also computes both row starts. Use the public
+[layout check](../docs/layout-contracts.md) for individual views.
 
-* Whether the first elements of row 1 agree.
-* Whether the last row product fits the requested signed width, and the
-  product itself. Rattle multiplies in `u64` while Python divides the
-  signed maximum by the pitch to find the row limit.
-* The physical start of row 1 and the gap from the packed layout.
+The original five-argument probe still covers views with at least two
+rows. It returns pitch agreement at row one, signed product fit, the
+last row product, the reference stride and the gap from a packed row.
 
 For example, a view with `rows=2`, `active=2`, `stride=4`, `pitch=2`
 and `bits=32` should emit `false true 2 4 2`. The comparator checks each
@@ -231,15 +246,16 @@ The default run also checks the last safe row and the first overflowing
 row for two pitches, 1 with signed 32 bits and 2³² − 1 with signed 64 bits.
 No tensor allocation is needed. Custom inputs use the same JSON Lines
 format as `triton-guard batch`. Give the script trusted files with at
-least two rows, positive pitch and `u32` dimensions. The reference stride
+least one row, positive pitch, `u32` dimensions and `u64` storage. The reference stride
 must cover the live width. For strides above the signed i32 maximum the
 driver uses `wide_product` to obtain the start of row 1. The parser,
 printed output, Python classification and mapping to the kernels have no
 functional proof. This replay tests agreement on a finite corpus.
 
 The driver accepts several fixed-arity operations in one invocation,
-preserving output order. The [143 history controls](replay/model-cases.json)
-exercise the 23 additional functions in a single batch.
+preserving output order. The [412 history controls](replay/model-cases.json)
+and [73 layout controls](replay/layout-cases.json) include invalid transitions,
+valid transitions and machine-width limits.
 
 ## Check a single history decision
 
@@ -297,9 +313,9 @@ The `requires` clauses are assumptions that callers must establish.
 In particular, `row_offset` assumes the **whole index** fits signed
 32 bits and does not establish the allocation size or the number of
 live rows. The Python API's `bits` setting applies only to the **row
-product** before adding the column. The library proves multiplication and
-the width predicate. The Python search for the first failure and storage
-diagnostics are outside the scope of the Rattle function proofs.
+product** before adding the column. The layout functions specify the first failing row, failure precedence
+and storage predicates for their input domain. Python implements a
+separate algorithm. The comparison tests agreement on concrete views.
 
 The proof target is the library in this directory. Python and Triton
 execute separate implementations, and the GPU example compares actual

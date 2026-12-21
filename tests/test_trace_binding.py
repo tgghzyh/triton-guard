@@ -104,6 +104,43 @@ class BindingTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "coverage expected"):
                 prove_trace(trace, self.proof, model=model, coverage=plan)
 
+    def test_row_slices_bind_identity_and_order_not_just_total_width(self):
+        rows = list(read_events(CAPTURES / "vllm-clean.jsonl"))
+        plan = list(read_events(PLANS / "prefix-clean.jsonl"))
+        # Two alias IDs established by the preceding events return together,
+        # in reverse order. One consumes two slots, the other three.
+        left, right = rows[2:4]
+        merged = dict(left)
+        for key in (
+            "requests",
+            "prefix_lengths",
+            "lengths",
+            "block_table",
+            "slot_mapping",
+        ):
+            merged[key] = right[key] + left[key]
+        schedule = {key: merged[key] for key in plan[2]}
+        trace = self.write("batch", [*rows[:2], merged])
+        coverage = self.write("plan", [*plan[:2], schedule])
+        prove_trace(trace, self.proof, model="prefix", coverage=coverage)
+        manifest = json.loads((self.proof / "manifest.json").read_text())
+        self.assertEqual(
+            manifest["calls"][-3:],
+            [
+                ["planned_row", [0, 0, 0, 10, 13, 10, 13], 3],
+                ["planned_row", [3, 2, 2, 0, 2, 0, 2], 5],
+                ["consume", [2, 3, 2, 2, 2, 5, 5], 3],
+            ],
+        )
+        for mismatch in (
+            dict(schedule, requests=list(reversed(schedule["requests"]))),
+            dict(schedule, lengths=[12, 3]),
+            dict(schedule, lengths=[14, 2], prefix_lengths=[11, 0]),
+        ):
+            self.write("plan", [*plan[:2], mismatch])
+            with self.assertRaisesRegex(ValueError, "coverage mismatch at event 2"):
+                prove_trace(trace, self.root / "bad", model="prefix", coverage=coverage)
+
     def test_gap_after_first_fault_and_same_file_are_not_coverage(self):
         rows = list(read_events(EXAMPLES / "lifetime.jsonl"))
         trace = self.write("history", rows)
@@ -147,16 +184,18 @@ class BindingTests(unittest.TestCase):
             )
 
     def test_independent_consumer_rejects_changes_before_running_tools(self):
-        for model, name in (
-            ("prefix", "vllm-negative"),
-            ("ownership", "cow-short"),
-            ("speculation", "sglang-source-7"),
+        for model, path, wrong_kind in (
+            ("prefix", CAPTURES / "vllm-negative.jsonl", "page_changed"),
+            ("ownership", CAPTURES / "cow-short.jsonl", "source_changed"),
+            ("speculation", CAPTURES / "sglang-source-7.jsonl", "future_source"),
+            ("tickets", EXAMPLES / "tickets-duplicate.jsonl", "wrong_ticket_block"),
         ):
-            path = CAPTURES / (name + ".jsonl")
             result = MODELS[model](list(read_events(path)))
+            self.assertNotEqual(result["kind"], wrong_kind)
             calls = result["calls"]
             for changed in (
                 dict(result, kind="ok", step=None),
+                dict(result, kind=wrong_kind),
                 dict(result, step=result["step"] + 1),
                 dict(result, calls=calls[1:]),
                 dict(result, calls=calls + [calls[0]]),

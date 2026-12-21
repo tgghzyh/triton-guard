@@ -22,6 +22,34 @@ _ACTION = {
 _INVALID = 1 << 32
 
 
+def _issue(action: int, tag: int, page: _State | None, member: int) -> int:
+    """Predict the diagnostic before any scalar state is updated."""
+    if page is None:
+        return 0 if action == _ALLOC else 8
+    current = page.generation
+    if action == _ALLOC:
+        if tag > current + 1:
+            return 8
+        if page.refs:
+            return 1
+        return 2 if tag <= current else 0
+    if tag < current:
+        return 3 if action == _WRITE else 2
+    if tag > current:
+        return 8
+    if not page.refs:
+        return 4
+    if action == _SHARE:
+        if member:
+            return 5
+        return 8 if page.refs == _INVALID - 1 else 0
+    if not member:
+        return 6
+    if action == _WRITE and (page.frozen or page.refs > 1):
+        return 7
+    return 0
+
+
 def _word(value: Any) -> bool:
     return type(value) is int and 0 <= value < 2**32
 
@@ -72,6 +100,7 @@ class _State:
 class _Update:
     block: int
     actor: int
+    old_refs: int
     member: int
     state: _State
 
@@ -99,7 +128,12 @@ class _Evidence:
     calls: list[tuple[str, list[int], bool | int]] = field(default_factory=list)
     goals: list[str] = field(default_factory=list)
 
+    def _bound(self) -> None:
+        if max(len(self.calls), len(self.goals)) > 65536:
+            raise ValueError("too many ownership obligations for one proof")
+
     def result(self, kind: str, step: int | None, detail: str) -> _Record:
+        self._bound()
         if kind == "incomplete":
             return dict(kind=kind, step=step, detail=detail, calls=[], goals=[])
         return dict(
@@ -113,9 +147,13 @@ class _Evidence:
         old = page or _State(0, 0, 0)
         current, refs, frozen = old.generation, old.refs, old.frozen
         member = int(actor in old.live)
+        known = int(page is not None)
+        issue = _issue(action, tag, page, member)
+        self.calls.append(
+            ("owner_issue", [action, known, tag, current, refs, member, frozen], issue)
+        )
+        valid = issue == 0
         if action == _ALLOC:
-            known = int(page is not None)
-            valid = refs == 0 and (not known or current + 1 == tag)
             stamp = tag if valid else _INVALID
             self.calls.append(("owner_stamp", [known, refs, current, tag], stamp))
             self.goals.append(_compare(refs, 0))
@@ -127,7 +165,6 @@ class _Evidence:
             current = stamp
             self.goals.append(_compare(stamp, tag))
         elif action == _WRITE:
-            valid = tag == current and refs == member == 1 and frozen == 0
             self.goals.extend(
                 [
                     _compare(tag, current),
@@ -138,7 +175,6 @@ class _Evidence:
             )
         else:
             joining = int(action == _SHARE)
-            valid = tag == current and refs > 0 and member + joining == 1
             self.goals.extend(
                 [
                     _compare(tag, current),
@@ -163,6 +199,11 @@ class _Evidence:
             [
                 ("owner_member", [action, actor, actor, member], held),
                 ("owner_frozen", [action, frozen], locked),
+                (
+                    "owner_post",
+                    [action, refs, member, frozen, count, held, locked],
+                    True,
+                ),
             ]
         )
         # Conservation across a single alias update. Addition avoids signed
@@ -173,9 +214,41 @@ class _Evidence:
             if frozen:
                 self.goals.append(f"Equal {locked} 1")
         live = set() if action == _ALLOC else old.live
-        return _Update(block, actor, held, _State(current, count, locked, live))
+        return _Update(block, actor, refs, held, _State(current, count, locked, live))
 
-    def detach(self, e: _Record, snapshots: dict[int, list[int]]) -> _Record | None:
+    def _commit_copy(
+        self, src: _Update, dst: _Update, words: int, verified: int
+    ) -> None:
+        args = [
+            src.block,
+            dst.block,
+            src.actor,
+            dst.actor,
+            src.old_refs,
+            src.state.refs,
+            src.member,
+            dst.state.refs,
+            dst.member,
+            dst.state.frozen,
+            words,
+            verified,
+        ]
+        self.calls.append(("detach_commit", args, words == verified))
+        self.goals.extend(
+            (
+                f"Equal {src.actor} {dst.actor}",
+                f"Equal {src.old_refs} ({src.state.refs} + {dst.state.refs})",
+                _compare(verified, words),
+            )
+        )
+
+    def detach(
+        self,
+        e: _Record,
+        snapshots: dict[int, list[int]],
+        src: _Update,
+        dst: _Update,
+    ) -> _Record | None:
         step, block, target = e["step"], e["block"], e["target"]
         if not _SNAPSHOT.issubset(e) or any(
             len(e[name]) != e["words"] for name in _VECTORS
@@ -188,38 +261,46 @@ class _Evidence:
         for i, (before, retained, copied) in enumerate(
             zip(e["before"], e["retained"], e["copied"], strict=True)
         ):
+            self._bound()
             # Check the synchronized copy first. Then check that an earlier
             # snapshot still agrees if no write or reuse intervened.
             values = [before] if earlier is None else [before, earlier[i]]
             for expected in values:
                 args = [block, target, expected, retained, copied]
-                valid = expected == retained == copied
-                self.calls.append(("cow", args, valid))
+                issue = 1 if expected != retained else 2 if expected != copied else 0
+                self.calls.append(("cow_issue", [expected, retained, copied], issue))
+                self.calls.append(("cow", args, issue == 0))
                 self.goals.extend(
                     [_compare(expected, retained), _compare(expected, copied)]
                 )
-                if not valid:
-                    source = expected != retained
+                if issue:
+                    self._commit_copy(src, dst, e["words"], i)
+                    source = issue == 1
                     return self.result(
                         "source_changed" if source else "copy_mismatch",
                         step,
                         f"block {block if source else target} word {i} expected {expected}, "
                         f"observed {retained if source else copied}",
                     )
+        self._commit_copy(src, dst, e["words"], e["words"])
         snapshots[block] = e["retained"]
         snapshots[target] = e["copied"]
         return None
 
 
-def analyze(events: list[_Record]) -> _Record:
-    """Replay ownership metadata and check all supplied copy observations."""
-    _check_events(events)
-    pages: dict[int, _Page] = {}
-    states: dict[int, _State] = {}
-    aliases: dict[str, int] = {}
-    snapshots: dict[int, list[int]] = {}
-    evidence = _Evidence()
-    for e in events:
+@dataclass
+class _History:
+    """An incremental ownership check used by both page and ticket traces."""
+
+    pages: dict[int, _Page] = field(default_factory=dict)
+    states: dict[int, _State] = field(default_factory=dict)
+    aliases: dict[str, int] = field(default_factory=dict)
+    snapshots: dict[int, list[int]] = field(default_factory=dict)
+    evidence: _Evidence = field(default_factory=_Evidence)
+
+    def admit(self, e: _Record, *, planned: bool = False) -> _Record | None:
+        evidence, states = self.evidence, self.states
+        evidence._bound()
         op, step = e["op"], e["step"]
         if op == "gap":
             return evidence.result("incomplete", step, "missing page history")
@@ -227,7 +308,7 @@ def analyze(events: list[_Record]) -> _Record:
         if op != "alloc" and block not in states:
             return evidence.result("incomplete", step, "missing source allocation")
         # Intern strings by exact identity. In particular, r01 and r1 differ.
-        actor = aliases.setdefault(request, len(aliases))
+        actor = self.aliases.setdefault(request, len(self.aliases))
         source = evidence.transition(
             block, actor, _ACTION[op], e["generation"], states.get(block)
         )
@@ -240,23 +321,36 @@ def analyze(events: list[_Record]) -> _Record:
         allowed = source is not None and (op != "detach" or dest is not None)
         # Cross-check the existing lifetime implementation on its own map.
         # Stage both sides of a detach before changing either alias set.
-        failure = _advance(pages, e, step)
+        failure = _advance(self.pages, e, step)
         if allowed != (failure is None):
             raise ValueError("ownership decision disagrees with the lifetime checker")
         if failure is not None:
             return evidence.result(failure.kind, step, str(failure))
-        if op == "detach":
-            mismatch = evidence.detach(e, snapshots)
+        if source is not None and dest is not None:
+            mismatch = evidence.detach(e, self.snapshots, source, dest)
             if mismatch is not None:
                 return mismatch
-        elif op in ("alloc", "write"):
-            snapshots.pop(block, None)
+        elif op == "alloc" or (op == "write" and not planned):
+            self.snapshots.pop(block, None)
         for update in (source, dest):
             if update is not None:
-                update.commit(states, pages[update.block], request)
+                update.commit(states, self.pages[update.block], request)
+        return None
+
+
+def analyze(events: list[_Record]) -> _Record:
+    """Replay ownership metadata and check all supplied copy observations."""
+    _check_events(events)
+    history = _History()
+    for e in events:
+        failure = history.admit(e)
+        if failure is not None:
+            return failure
 
     if all(e["op"] == "alloc" for e in events):
-        return evidence.result(
+        return history.evidence.result(
             "incomplete", events[-1]["step"], "only initial allocations observed"
         )
-    return evidence.result("ok", None, "observed ownership and copy decisions agree")
+    return history.evidence.result(
+        "ok", None, "observed ownership and copy decisions agree"
+    )

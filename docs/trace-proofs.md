@@ -10,6 +10,7 @@ you can ask for. Use Python 3.10+ and install this checkout with
 | [prefix](prefix-model.md) | Consecutive worker batches with page tables and planned slots | Requests resume in one pool with stable pages and aliases | `prefix_overwrite` |
 | [ownership](ownership-model.md) | Allocation, share, detach, release and write events | Record the original ticket and complete synchronized copy snapshots | `copy_mismatch` |
 | [speculation](speculation-model.md) | Candidate trees, acceptance paths and observed copies | Keep one capacity per pool and tag each source at production | `stale_source` |
+| [tickets](ticket-model.md) | Allocation, write plans and terminal callbacks | Every ticket ID is unique and the recorder observes the complete lifetime | `duplicate_complete` |
 
 A legal relocation can violate the prefix model. Use the ownership model
 when your system moves pages. Keep the original trace and use a new
@@ -97,8 +98,9 @@ stores between snapshots.
 
 The proof toolchain is a research preview. Use a trusted x86-64 Linux
 machine and the [pinned checkout and build instructions](../rattle/README.md#check-the-mathematical-statement-first).
+For an empty environment follow the [cold build](cold-build.md).
 Bootstrap the Rattle compiler as described in [the implementation guide](../rattle/README.md#check-the-rattle-implementation).
-To verify the library, negative controls, old certificates, all three
+To verify the library, negative controls, old certificates, all four
 models and the bundled A10 histories together, run
 
 ```sh
@@ -107,13 +109,12 @@ bash ci/check_formal.sh ../anthropics-rattle
 ```
 
 The script prints the hashes of the library source, proof file and tools.
-It discards its temporary driver at the end. To retain a driver for
-your own recordings, use a new output file and check the contracts
-again after any source or toolchain change.
+It discards its temporary driver by default. To retain the checked
+driver, use a fresh absolute output path in the same invocation.
 
 ```sh
 export RATTLE_BIN="$PWD/kv-replay"
-TRITON_GUARD_REPLAY_OUT="$RATTLE_BIN" bash rattle/replay.sh ../anthropics-rattle
+TRITON_GUARD_REPLAY_OUT="$RATTLE_BIN" bash ci/check_formal.sh ../anthropics-rattle
 ```
 
 Require both tools when enforcing a formal check in CI. Pin the model
@@ -136,13 +137,17 @@ triton-guard check-proof proof --against copy.jsonl --model ownership \
    imply an exact total increase. A speculative generation can skip
    values. After n strictly increasing changes its distance from the
    first tag is at least n. With a fixed parent map and the supplied
-   links, traversing n accepted edges backwards reaches the root.
+   links, traversing n accepted edges backwards reaches the root. Further
+   results cover outstanding ticket counts, terminal states and ordered,
+   nonoverlapping packed slices.
 3. Python extracts ordered calls. Separate [consumers](../src/triton_guard/_binding.py)
    reconstruct the expected arguments directly from raw events and earlier
    return values. The stream must end at the correct step with the same
-   clean or failed outcome. Every prefix write also gets a physical-slot
-   comparison using the logical position and page table. AnTT checks the
-   generated arithmetic. The Rattle driver must reproduce every predicted
+   diagnosis and step. A [second reader](../src/triton_guard/_coverage_binding.py)
+   also consumes the plan, row ranges, event order and recording tail. Every prefix write also gets a physical-slot
+   comparison using the logical position and page table. The [arithmetic check](../src/triton_guard/_claim_binding.py) requires
+   key facts in order, before deduplication, and emits additional obligations
+   directly from the consumed inputs. AnTT checks the generated arithmetic. The Rattle driver must reproduce every predicted
    result in order, plus controls for each command. Both pass and fault
    cases can have valid proofs.
 

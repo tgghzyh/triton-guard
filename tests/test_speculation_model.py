@@ -28,15 +28,20 @@ def audit(events, calls):
             raise ValueError("missing or mismatched call")
         return item[2]
 
-    bind(events, take)
+    verdict = bind(events, take)
     if next(stream, None) is not None:
         raise ValueError("unused call")
+    return verdict
 
 
 def analyze(events):
     proof = extract(events)
     if proof["kind"] != "incomplete":
-        audit(events, proof["calls"])
+        actual = audit(events, proof["calls"])
+        if actual != (proof["kind"], proof["step"]):
+            raise AssertionError(
+                f"independent diagnosis {actual} disagrees with {proof}"
+            )
     return proof
 
 
@@ -50,6 +55,198 @@ def ancestry(parents, end):
 
 
 class TestSpeculationModel(unittest.TestCase):
+    def test_rejected_draft_still_binds_row_width_and_every_parent(self):
+        original = analyze(REJECT)["calls"]
+        self.assertEqual(original[0], ("open_round", [0, 0, 0, 8, 1, 8, 8, 4], 8))
+        self.assertEqual(
+            original[1:5],
+            [
+                ("draft_parent", [4, 0, 0], True),
+                ("draft_parent", [4, 1, 1], True),
+                ("draft_parent", [4, 2, 1], True),
+                ("draft_parent", [4, 3, 3], True),
+            ],
+        )
+        for events in (
+            [e | {"row": 42} for e in REJECT],
+            [VERIFY | {"capacity": 9}, REJECT[1]],
+            [VERIFY | {"parents": [-1, 0, 1, 2]}, REJECT[1]],
+        ):
+            self.assertNotEqual(original, analyze(events)["calls"])
+            with self.assertRaises(ValueError):
+                audit(events, original)
+        # A valid accepted path does not excuse a self-parent elsewhere.
+        with self.assertRaises(ValueError):
+            analyze([VERIFY | {"parents": [-1, 1, 0, 2]}, RESOLVE, COPY])
+
+    def test_each_reuse_and_eof_retires_the_previous_row(self):
+        other = [e | {"row": 0, "request": "r1", "generation": 0} for e in REJECT]
+        interleaved = [VERIFY, *other, RESOLVE, COPY]
+        next_row = [e | {"generation": 10} for e in REJECT]
+        proof = analyze([*interleaved, *next_row])
+        updates = [c for c in proof["calls"] if c[0] in {"open_round", "finish_round"}]
+        self.assertEqual(
+            updates,
+            [
+                ("open_round", [0, 0, 0, 8, 1, 8, 8, 4], 8),
+                ("open_round", [0, 0, 0, 0, 0, 8, 8, 4], 0),
+                ("finish_round", [2, 3, 2, 1], True),
+                ("open_round", [1, 2, 8, 10, 1, 8, 8, 4], 8),
+                ("finish_round", [2, 0, 0, 0], True),
+                ("finish_round", [2, 0, 0, 0], True),
+            ],
+        )
+        # A repeated generation is stale even when a copy is outstanding.
+        proof = analyze([VERIFY, RESOLVE, VERIFY])
+        self.assertEqual(proof["kind"], "stale_generation")
+        self.assertIn(("finish_round", [1, 3, 2, 0], False), proof["calls"])
+        self.assertIn(
+            ("open_round", [1, 1, 8, 8, 1, 8, 8, 4], 2**64 - 1), proof["calls"]
+        )
+
+    def test_rejected_paths_keep_physical_identity_through_retirement(self):
+        other = [event | {"row": 0} for event in REJECT]
+        first = [VERIFY, other[0], REJECT[1], other[1]]
+        swapped = [VERIFY, other[0], other[1], REJECT[1]]
+        calls = analyze(first)["calls"]
+        self.assertEqual(
+            [c for c in calls if c[0] == "round_issue"],
+            [
+                ("round_issue", [8, 1, 8, 0, 0, 8, 8, 0, 0, 0], 0),
+                ("round_issue", [0, 0, 8, 0, 0, 8, 8, 0, 0, 0], 0),
+                ("round_issue", [8, 1, 8, 0, 0, 8, 8, 2, 2, 0], 0),
+                ("round_issue", [0, 0, 8, 0, 0, 8, 8, 2, 2, 0], 0),
+            ],
+        )
+        self.assertNotEqual(calls, analyze(swapped)["calls"])
+        with self.assertRaises(ValueError):
+            audit(swapped, calls)
+        maximum = 2**32 - 1
+        events = [event | {"row": maximum} for event in REJECT]
+        events[0]["capacity"] = maximum
+        checked = [c for c in analyze(events)["calls"] if c[0] == "round_issue"]
+        self.assertEqual([c[1][0] for c in checked], [maximum * maximum] * 2)
+
+    def test_identity_precedes_phase_and_address(self):
+        bad = COPY | {"request": "r1", "slot": 0, "source_generation": 7}
+        for events, code, kind in [
+            ([*ACCEPT, bad | {"generation": 7}], 2, "stale_generation"),
+            ([*ACCEPT, bad], 4, "wrong_request"),
+            ([*ACCEPT, bad | {"request": "r0"}], 6, "duplicate_copy"),
+            ([*REJECT, COPY], 7, "rolled_back"),
+            ([VERIFY, RESOLVE, RESOLVE | {"accepted": [100]}], 5, "duplicate_resolve"),
+            ([VERIFY, RESOLVE, VERIFY | {"request": "r1"}], 2, "stale_generation"),
+        ]:
+            result = analyze(events)
+            self.assertEqual(result["kind"], kind)
+            calls = result["calls"]
+            i = max(i for i, call in enumerate(calls) if call[0] == "round_issue")
+            name, args, answer = calls[i]
+            self.assertEqual(answer, code)
+            with self.assertRaises(ValueError):
+                audit(events, [*calls[:i], (name, args, 0), *calls[i + 1 :]])
+
+    def test_copy_issue_prioritizes_address_even_with_missing_or_stale_tag(self):
+        for events, slot, observed, seen, code, kind in [
+            (REJECT, 0, 0, 0, 5, "unexpected_copy"),
+            (REJECT, 12, 2**32, 0, 5, "unexpected_copy"),
+            (REJECT, 8, 1, 0, 4, "rolled_back"),
+            (ACCEPT[:2], 7, 0, 0, 1, "wrong_row"),
+            (ACCEPT[:2], 12, 2**32, 0, 2, "padding"),
+            (ACCEPT[:2], 8, 1, 1, 3, "slot"),
+            (ACCEPT[:2], 9, 2, 0, 4, "rolled_back"),
+        ]:
+            terminal = 0 if events is REJECT else 3
+            for source in (None, 0, 7, 8, 9, 2**32 - 1):
+                recording = [
+                    *events,
+                    COPY | {"slot": slot, "source_generation": source},
+                ]
+                result = analyze(recording)
+                self.assertEqual(result["kind"], kind)
+                args = [
+                    terminal,
+                    observed,
+                    seen,
+                    8,
+                    int(source is not None),
+                    source or 0,
+                ]
+                calls = result["calls"]
+                index = calls.index(("copy_issue", args, code))
+                with self.assertRaises(ValueError):
+                    audit(
+                        recording,
+                        [*calls[:index], ("copy_issue", args, 7), *calls[index + 1 :]],
+                    )
+        for source, code, kind in [
+            (7, 7, "stale_source"),
+            (8, 0, "ok"),
+            (9, 8, "future_source"),
+        ]:
+            result = analyze([VERIFY, RESOLVE, COPY | {"source_generation": source}])
+            self.assertEqual(result["kind"], kind)
+            self.assertIn(
+                ("copy_issue", [3, 3, 0, 8, 1, source], code), result["calls"]
+            )
+
+    def test_exact_diagnostics_for_every_copy_region(self):
+        for slot, code, kind in (
+            (7, 0, "wrong_row"),
+            (8, 1, "slot"),
+            (9, 2, "rolled_back"),
+            (10, 3, "ok"),
+            (11, 4, "rolled_back"),
+            (12, 2**32, "padding"),
+            (15, 2**32, "padding"),
+            (16, 0, "wrong_row"),
+            (2**64 - 1, 0, "wrong_row"),
+        ):
+            events = [VERIFY, RESOLVE, COPY | {"slot": slot}]
+            result = analyze(events)
+            calls = result["calls"]
+            self.assertEqual(result["kind"], kind)
+            self.assertIn(("location", [1, 8, 4, slot], code), calls)
+            seen = [c for c in calls if c[0] == "path_seen"]
+            if kind in {"slot", "rolled_back"}:
+                self.assertEqual(
+                    seen,
+                    [
+                        ("path_seen", [0, 1, code], code == 1),
+                        ("path_seen", [int(code == 1), 3, code], code == 1),
+                    ],
+                )
+            else:
+                self.assertFalse(seen)
+            for i, (command, args, value) in enumerate(calls):
+                if command not in {"path_seen", "location"}:
+                    continue
+                changed = not value if type(value) is bool else value + 1
+                with self.assertRaises(ValueError):
+                    audit(
+                        events, [*calls[:i], (command, args, changed), *calls[i + 1 :]]
+                    )
+            if kind != "ok":
+                for source in (None, 7, 9):
+                    conflicting = [
+                        VERIFY,
+                        RESOLVE,
+                        events[-1] | {"source_generation": source},
+                    ]
+                    self.assertEqual(analyze(conflicting)["kind"], kind)
+
+    def test_early_budget_guards_for_expanding_inputs(self):
+        with patch("triton_guard.speculation_model._LIMIT", 8):
+            for events in (
+                [VERIFY | {"parents": [-1] * 9, "capacity": 9}, REJECT[1]],
+                [VERIFY, RESOLVE | {"accepted": [0] * 9}],
+                [*ACCEPT] * 3,
+                FRESH,
+                [VERIFY, RESOLVE, COPY | {"slot": 9}],
+            ):
+                with self.assertRaisesRegex(ValueError, "too many speculative"):
+                    extract(events)
+
     def test_binding_requires_exact_stream_and_consistent_returns(self):
         calls = extract(FRESH)["calls"]
         for i, (name, args, value) in enumerate(calls):
@@ -139,13 +336,13 @@ class TestSpeculationModel(unittest.TestCase):
             self.assertIn(("edge", [4, 0, 0, 0], True), result["calls"])
             self.assertIn(("edge", [4, 2, 1, 1], True), result["calls"])
             self.assertIn(("resolution", [2, 1], True), result["calls"])
-            self.assertEqual(
-                result["calls"][-1],
+            self.assertIn(
                 (
                     "copy",
                     [1, 8, 2, 8, copy["source_generation"], 10],
                     copy["verdict"] == "ok",
                 ),
+                result["calls"],
             )
             self.assertIn("Equal (1 * 8 + 2) 10", result["goals"])
 
@@ -331,17 +528,26 @@ class TestSpeculationModel(unittest.TestCase):
         result = analyze(trace)
         self.assertEqual(result["kind"], "path")
         self.assertEqual(result["step"], 5)
+        self.assertEqual(result["calls"][-2], ("edge_issue", [4, 3, 3, 2], 2))
         self.assertEqual(result["calls"][-1], ("edge", [4, 3, 3, 2], False))
         self.assertIn("2 < 3", result["goals"])
         for node in (4, 2**32 - 1):
             result = analyze([VERIFY, RESOLVE | {"accepted": [node]}])
             self.assertEqual(result["kind"], "node")
+            self.assertEqual(result["calls"][-2], ("edge_issue", [4, node, 0, 0], 1))
             self.assertEqual(result["calls"][-1], ("edge", [4, node, 0, 0], False))
 
     def test_complete_rejection_and_duplicate_actions(self):
         result = analyze(REJECT)
         self.assertEqual(result["kind"], "ok")
-        self.assertEqual(result["calls"][-1], ("resolution", [0, 0], True))
+        self.assertEqual(
+            result["calls"][-3:],
+            [
+                ("resolution", [0, 0], True),
+                ("round_issue", [8, 1, 8, 0, 0, 8, 8, 2, 2, 0], 0),
+                ("finish_round", [2, 0, 0, 0], True),
+            ],
+        )
         for events, kind, call in [
             ([*REJECT, COPY], "rolled_back", ("resolution", [0, 1], False)),
             ([*ACCEPT, COPY], "duplicate_copy", ("resolution", [2, 2], False)),

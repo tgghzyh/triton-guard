@@ -1,0 +1,9 @@
+{"step":0,"op":"alloc","request":"r0","block":5,"generation":1}
+{"step":1,"op":"plan","request":"r0","block":5,"generation":1,"ticket":0}
+{"step":1,"op":"plan","request":"r0","block":5,"generation":1,"ticket":1}
+{"step":2,"op":"cancel","request":"r0","block":5,"generation":1,"ticket":1}
+{"step":2,"op":"complete","request":"r0","block":5,"generation":1,"ticket":0}
+{"step":3,"op":"release","request":"r0","block":5,"generation":1}
+{"step":4,"op":"alloc","request":"r1","block":5,"generation":2}
+{"step":4,"op":"plan","request":"r1","block":5,"generation":2,"ticket":2}
+{"step":5,"op":"complete","request":"r1","block":5,"generation":2,"ticket":2}

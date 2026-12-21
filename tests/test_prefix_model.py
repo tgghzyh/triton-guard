@@ -40,7 +40,7 @@ def commands(result, command):
 
 
 def audit(events, calls):
-    bind_calls(
+    return bind_calls(
         "prefix", events, [(name, tuple(args), value) for name, args, value in calls]
     )
 
@@ -54,7 +54,20 @@ class TestPrefixModel(unittest.TestCase):
         ]
         calls = analyze(events)["calls"]
         audit(events, calls)
-        for name in ("extent", "remaps", "page", "conflict", "slot", "hits", "earlier"):
+        for name in (
+            "protect",
+            "mapped",
+            "ordered",
+            "extent",
+            "remaps",
+            "page",
+            "conflict",
+            "slot",
+            "hits",
+            "earlier",
+            "diagnosis",
+            "transition",
+        ):
             with self.subTest(name=name):
                 changed = calls.copy()
                 i = next(i for i, call in enumerate(calls) if call[0] == name)
@@ -65,6 +78,89 @@ class TestPrefixModel(unittest.TestCase):
         for invalid in (calls[1:], calls[::-1], calls + calls[-1:]):
             with self.assertRaisesRegex(ValueError, "Rattle"):
                 audit(events, invalid)
+
+    def test_equal_physical_destination_distinct_logical_positions(self):
+        events = sample("prefix-model")
+        changed = sample("prefix-model")
+        changed[2] = batch(2, ("r1", 6, 7, [4, 1]))
+        self.assertEqual(events[2]["slot_mapping"], changed[2]["slot_mapping"])
+        expected = [
+            ([2, 2, 3, 0, 4, 2, 1, 8, 2, 6], True),
+            ([6, 6, 7, 1, 4, 2, 1, 8, 2, 6], True),
+        ]
+        for trace, request in zip((events, changed), expected, strict=True):
+            result = analyze(trace)
+            self.assertEqual(audit(trace, result["calls"]), ("ok", None))
+            self.assertEqual(commands(result, "mapped")[6], request)
+        calls = analyze(events)["calls"]
+        index = next(
+            i
+            for i, (name, args, _) in enumerate(calls)
+            if name == "mapped" and args == expected[0][0]
+        )
+        calls[index] = ("mapped", *expected[1])
+        with self.assertRaisesRegex(ValueError, "Rattle"):
+            audit(events, calls)
+
+    def test_union_of_cached_prefixes_and_cross_row_order(self):
+        events = [
+            batch(0, ("r0", 2, 3, [2]), ("r1", 1, 1, [2]), ("r2", 0, 2, [0])),
+            batch(1, ("r0", 3, 4, [2])),
+        ]
+        result = analyze(events)
+        self.assertEqual(audit(events, result["calls"]), ("ok", None))
+        self.assertEqual(
+            commands(result, "protect"),
+            [
+                ([0, 2, 0, 4], 2),
+                ([2, 1, 0, 4], 2),
+                ([0, 0, 0, 4], 0),
+                ([0, 3, 0, 4], 3),
+            ],
+        )
+        self.assertEqual(commands(result, "ordered"), [([0, 1], True), ([1, 10], True)])
+        self.assertEqual(
+            [args[-2:] for args, _ in commands(result, "mapped")],
+            [[2, 10], [0, 0], [0, 1], [3, 11]],
+        )
+        # A cached prefix in a later row can prohibit an earlier write.
+        events[0] = batch(0, ("r0", 2, 3, [2]), ("r1", 3, 3, [2]))
+        self.assertEqual(analyze(events)["kind"], "incomplete")
+        # Duplicate writes remain invalid, even when rows are spaced apart.
+        events[0] = batch(0, ("r0", 0, 1, [2]), ("r1", 0, 1, [3]), ("r2", 0, 1, [2]))
+        self.assertEqual(analyze(events)["kind"], "incomplete")
+
+    def test_tail_writes_after_first_failed_resume(self):
+        events = sample("prefix-model-bad") + [batch(5, ("r3", 0, 2, [2]))]
+        result = analyze(events)
+        calls = result["calls"]
+        self.assertEqual(audit(events, calls), ("prefix_overwrite", 4))
+        self.assertEqual(
+            len(commands(result, "mapped")), sum(len(e["slot_mapping"]) for e in events)
+        )
+        self.assertEqual(commands(result, "ordered")[-1], ([8, 9], True))
+        index = max(i for i, call in enumerate(calls) if call[0] == "mapped")
+        with self.assertRaisesRegex(ValueError, "Rattle"):
+            audit(events, calls[:index] + calls[index + 1 :])
+        # Reporting an unrelated failure at the same step must fail, too.
+        index = max(i for i, call in enumerate(calls) if call[0] == "diagnosis")
+        self.assertEqual(calls[index], ("diagnosis", [6, 6, 0, 1], 3))
+        calls[index] = ("diagnosis", [6, 6, 0, 1], 2)
+        with self.assertRaisesRegex(ValueError, "prefix"):
+            audit(events, calls)
+
+    def test_adjacent_slots_near_u64_limit(self):
+        limit = 2**32 - 1
+        events = [
+            batch(0, ("r0", limit - 2, limit, [limit - 1]), size=limit, blocks=limit),
+            batch(1, ("r0", limit, limit, [limit - 1]), size=limit, blocks=limit),
+        ]
+        result = analyze(events)
+        self.assertEqual(audit(events, result["calls"]), ("ok", None))
+        self.assertEqual(
+            commands(result, "ordered"), [([limit**2 - 2, limit**2 - 1], True)]
+        )
+        self.assertEqual(commands(result, "mapped")[-1][0][-1], limit**2 - 1)
 
     def test_first_hit_inside_partial_page_across_pause(self):
         for name, kind, hit in (
@@ -208,7 +304,9 @@ class TestPrefixModel(unittest.TestCase):
         ]
         result = analyze(events)
         self.assertEqual(result["kind"], "ok")
-        self.assertEqual(len(result["calls"]), 7)
+        self.assertEqual(len(result["calls"]), 13)
+        self.assertEqual(len(commands(result, "protect")), 4)
+        self.assertEqual(len(commands(result, "mapped")), 1)
         self.assertEqual(
             commands(result, "extent"),
             [([2 * size - 2, 0, size], size), ([2 * size - 2, size, size], size - 2)],
@@ -297,7 +395,10 @@ class TestPrefixModel(unittest.TestCase):
                             counts[kind] += 1
                             events = [old, writer, resumed]
                             result = analyze(events)
-                            audit(events, result["calls"])
+                            self.assertEqual(
+                                audit(events, result["calls"]),
+                                (kind, None if kind == "ok" else 2),
+                            )
                             self.assertEqual(result["kind"], kind)
                             retained = {
                                 x

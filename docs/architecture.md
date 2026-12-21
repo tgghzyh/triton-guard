@@ -1,5 +1,25 @@
 # Triton Guard architecture
 
+## From instrumentation to a verdict
+
+1. An [adapter](framework-capture.md) records a worker's decisions. A
+   separate input can specify the intended schedule. Keep the original
+   recordings with the test owner.
+2. The Python model emits an ordered list of concrete Rattle calls, a
+   predicted finding, and arithmetic facts. A second reader checks the
+   list against the observations. The [distributed reader](../src/triton_guard/_collective_binding.py)
+   keeps one local order per rank and reconciles SUMs by ordinal.
+3. AnTT checks arithmetic statements. The Rattle driver replays the
+   decisions and both positive and negative controls. The [source job](formal-ci.md)
+   separately proves the library contracts and checks deliberate mutations.
+4. The expected finding is an independent test policy. A known failing
+   history can pass that policy. Use the default expectation of `ok`
+   for a newly captured production regression.
+5. A [counterexample](counterexamples.md) preserves the original, the
+   change and the resulting history. The report can be regenerated offline.
+
+## History proofs
+
 The [trace proof CLI](trace-proofs.md) builds and checks complete
 recordings. Its four extractors cover [prefix transitions](prefix-model.md),
 [ownership](ownership-model.md), [write tickets](ticket-model.md) and [speculative paths](speculation-model.md).

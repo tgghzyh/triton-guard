@@ -1,20 +1,26 @@
 # Compatibility and migration
 
-## From 1.x to 2.0
+## Upgrade from 2.0 to 3.0
 
-The 1.x APIs, reduced bundles and `verify-proof` remain available.
-The new [trace proof](trace-proofs.md) checks an original recording with
-`prove` and `check-proof`. Its manifest uses schema 2. This replaces the
-unreleased schema 1 prototype, preserving every ordered decision and a
-reference for each use of a shared arithmetic fact. Re-export development
-certificates from the original JSONL. Supply the same independent
-`--coverage` file to both commands when using a plan. Keep a separate
-recording, pin the verifier version and rebuild after template changes.
-A trace proof and a reduced failure certificate have different formats.
-Earlier development certificates using schema 2 also need re-export
-because the decision stream now includes ticket identities, row bases,
-step order and schedule checks. Rebuild the Rattle driver from the same
-source as the Python package before requesting formal verification.
+Keep original JSONL recordings and independent plans. Regenerate
+history proof directories with `prove`. Schema 3 records the additional
+state-carrying decisions and arithmetic facts. The original 2.0 replay
+executable lacks these commands. Install the [matching tools](tools.md)
+or compile the driver from the same revision. Use a fresh proof directory,
+then compare the new diagnosis and step with the old result.
+
+```sh
+triton-guard verify-trace trace.jsonl --model tickets --out proof-v3
+triton-guard check-proof proof-v3 --model tickets --against trace.jsonl --require-formal
+```
+
+A 2.0 certificate can still be checked with the pinned 2.0 version.
+`check-proof` and `verify-proof` remain Python-only by default when no tool
+paths are given. Their CLI option `--require-formal` accepts either two
+explicit paths or the installed pair. In Python, use `verify_trace` for
+the same discovery behavior. Low-level `check_proof(require_formal=True)`
+still takes both explicit tool paths. Reduced 1.x bundles and history
+proofs are different formats. The 1.x reduction API remains available.
 
 The new gate expects a clean recording by default. Set `--expect` to
 a specific diagnostic only for a negative test. Exit 0 requires both a

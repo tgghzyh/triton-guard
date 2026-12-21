@@ -10,7 +10,7 @@ as a separate step with the original capture and a pinned model. Use
 `--require-formal` when both tools must pass. Use
 `--coverage scheduler.jsonl --require-coverage` to also require an
 [independent plan](trace-proofs.md#check-an-independent-schedule). The composite action runs
-replay checks only. See [AnTT automation](proof-ci.md).
+replay checks only. See [AnTT automation](proof-ci.md) and [full source and release workflows](formal-ci.md).
 
 ## Try it in this checkout
 

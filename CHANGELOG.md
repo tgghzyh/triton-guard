@@ -1,5 +1,27 @@
 # Changes
 
+## 3.0.0 (unreleased)
+
+These are development milestones included in 3.0. They share one
+version and one set of compatible proof tools.
+
+- **2.1 · Installation and CI.** [Install and self-test](docs/tools.md)
+  the pinned Linux executables, verify an original recording in one step,
+  and run separate [source and release checks](docs/formal-ci.md).
+- **2.2 · Framework capture.** [Record eager vLLM and SGLang state updates](docs/framework-capture.md)
+  and verify the history on normal exit.
+- **2.3 · Stateful proof obligations.** Carry block generations, pending
+  writes, issued tickets, prefix progress and speculative rows across
+  transitions. [Migrate history proofs](docs/compatibility.md) to schema 3.
+- **2.4 · Distributed checks.** [Compare asynchronous in-place SUMs](docs/collective-capture.md)
+  across ranks and reject early buffer reuse, stale epochs and missing completions.
+- **2.5 · Counterexamples.** Search for a single changed value, [visualize
+  the first failing event](docs/counterexamples.md) and reconstruct the
+  report from independent inputs.
+- **3.0 · Integrated verification.** Use the same Rattle replay, AnTT
+  obligations and expected-finding policy from Python and the CLI.
+  See the [verification record](docs/results/verification-3.md).
+
 ## 2.0.0
 
 - Export evidence from an original recording with `prove`, then use [check-proof](docs/trace-proofs.md) as a CI gate. It requires a clean recording by default. Use a precise expected diagnosis to test a fault.

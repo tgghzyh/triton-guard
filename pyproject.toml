@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "triton-guard"
 dynamic = ["version"]
-description = "Verify AI inference cache invariants with Rattle and AnTT. Reduce KV cache and speculative state failures to replayable evidence."
+description = "A Rattle-based formal verification toolkit for AI inference correctness."
 readme = "PYPI.md"
 requires-python = ">=3.10"
 license = "Apache-2.0"

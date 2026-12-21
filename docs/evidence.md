@@ -1,5 +1,9 @@
 # Experiment record
 
+The [3.0 verification record](results/verification-3.md) separates
+Rattle proofs, generated obligations, replayed framework data and live
+distributed tests. Start there for the current commands and limits.
+
 The [2.0 verification record](results/verification-2.md) covers the Rattle
 library, AnTT proofs, and synchronized cache readbacks on four A10 and
 eight RTX 3080 devices. The [six distinct event streams](results/cuda-history)

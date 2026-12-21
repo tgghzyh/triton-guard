@@ -164,6 +164,10 @@ class TraceSuiteTests(unittest.TestCase):
         with (
             redirect_stderr(StringIO()) as err,
             self.assertRaises(SystemExit) as raised,
+            patch(
+                "triton_guard.verification.verified_tools",
+                side_effect=ValueError("missing"),
+            ),
         ):
             main([*command, "--require-formal"])
         self.assertEqual(raised.exception.code, 2)

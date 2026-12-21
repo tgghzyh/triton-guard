@@ -6,6 +6,7 @@ import argparse
 import json
 import sys
 from collections.abc import Callable, Iterator
+from contextlib import ExitStack
 from dataclasses import asdict
 from importlib import resources
 from pathlib import Path
@@ -13,7 +14,9 @@ from typing import Any
 
 from . import __version__
 from .certificates import export_certificates
+from .collectives import register_collectives, run_collectives
 from .continuity import check_continuity
+from .counterexample import register_counterexample, run_counterexample
 from .inspection import TRACE_CHECKERS, inspect_trace
 from .layout import check_layout
 from .layout_proof import verify_layout
@@ -24,8 +27,10 @@ from .proof_suite import MODELS, check_proof, prove_trace
 from .repro import minimize
 from .run import audit_run
 from .speculative import check_speculative
+from .tools import register_tools, run_tools, verified_tools
 from .trace import read_events
 from .trace import unique_fields as _unique_fields
+from .verification import formal_tools, verify_trace
 from .verify import verify_bundle
 
 _SAMPLES = {
@@ -190,6 +195,9 @@ def main(argv: list[str] | None = None) -> int:
         "--version", action="version", version="%(prog)s " + __version__
     )
     commands = parser.add_subparsers(dest="command", required=True)
+    register_tools(commands)
+    register_collectives(commands)
+    register_counterexample(commands)
     demo = commands.add_parser("demo", help="Replay reduced SGLang and vLLM cases")
     demo.add_argument("case", nargs="?", help="One case ID, e.g. sglang-51164")
     demo.add_argument("--json", action="store_true")
@@ -256,7 +264,13 @@ def main(argv: list[str] | None = None) -> int:
     check.add_argument(
         "--storage", type=int, help="Elements available from the view origin"
     )
-    check.add_argument(
+    replay = check.add_mutually_exclusive_group()
+    replay.add_argument(
+        "--installed-rattle",
+        action="store_true",
+        help="Replay with the installed Rattle driver",
+    )
+    replay.add_argument(
         "--rattle",
         type=Path,
         help="Replay with a trusted Rattle driver at this absolute path",
@@ -334,26 +348,39 @@ def main(argv: list[str] | None = None) -> int:
     gate.add_argument(
         "--model", choices=tuple(MODELS), help="Pin the model used for verification"
     )
-    gate.add_argument("--expect", default="ok", help="Required outcome, default ok")
-    gate.add_argument(
-        "--antt", type=Path, help="Absolute path to the trusted AnTT tool"
-    )
-    gate.add_argument(
-        "--rattle", type=Path, help="Absolute path to the trusted Rattle replay driver"
-    )
     gate.add_argument(
         "--require-formal",
         action="store_true",
-        help="Fail unless both tools run and pass",
+        help="Require both checkers, using the installed pair if paths are omitted",
     )
-    gate.add_argument("--json", action="store_true")
-    for command_parser in (prove, gate):
+    direct = commands.add_parser(
+        "verify-trace", help="Check a recording with AnTT and Rattle in one step"
+    )
+    direct.add_argument("recording", type=Path)
+    direct.add_argument("--model", choices=tuple(MODELS), required=True)
+    direct.add_argument("--out", type=Path, help="Keep the proof in a new directory")
+    for command_parser in (gate, direct):
+        command_parser.add_argument(
+            "--expect", default="ok", help="Required outcome, default ok"
+        )
+        command_parser.add_argument(
+            "--antt", type=Path, help="Absolute path to the trusted AnTT tool"
+        )
+        command_parser.add_argument(
+            "--rattle",
+            type=Path,
+            help="Absolute path to the trusted Rattle replay driver",
+        )
+        command_parser.add_argument("--json", action="store_true")
+        command_parser.add_argument(
+            "--require-coverage",
+            action="store_true",
+            help="Fail without a coverage plan",
+        )
+    for command_parser in (prove, gate, direct):
         command_parser.add_argument(
             "--coverage", type=Path, help="Independent scheduler plan in JSON Lines"
         )
-    gate.add_argument(
-        "--require-coverage", action="store_true", help="Fail without a coverage plan"
-    )
     perf = commands.add_parser(
         "perf", help="Compare paired inference measurements or CPU layout reports"
     )
@@ -379,120 +406,147 @@ def main(argv: list[str] | None = None) -> int:
         trace.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
     try:
-        if args.command == "demo":
-            return _demo(args)
-        if args.command == "sample":
-            package = Path(__file__).resolve().parent
-            filename = _SAMPLES[args.name] + ".jsonl"
-            path = package / "_examples" / filename
-            if not path.exists() and package.parent.name == "src":
-                path = package.parent.parent / "examples" / filename
-            data = path.read_bytes()
-            with args.out.open("xb") as stream:
-                stream.write(data)
-            print(f"Wrote {args.name} to {args.out}")
-            return 0
-        if args.command == "prove":
-            evidence = prove_trace(
-                args.recording, args.out, model=args.model, coverage=args.coverage
-            )
-            print(
-                json.dumps(asdict(evidence))
-                if args.json
-                else f"{evidence.model}  {evidence.kind}  {evidence.detail}\n"
-                f"{evidence.decisions} ordered decisions and {evidence.claims} claims exported to {args.out}. Checks pending."
-            )
-            return 0
-        if args.command == "check-proof":
-            verified = check_proof(
-                args.directory,
-                against=args.against,
-                model=args.model,
-                expect=args.expect,
-                antt=args.antt,
-                rattle=args.rattle,
-                require_formal=args.require_formal,
-                coverage=args.coverage,
-                require_coverage=args.require_coverage,
-            )
-            print(json.dumps(verified.as_dict()) if args.json else verified)
-            return int(not verified.ok)
-        if args.command == "verify-proof":
-            if args.require_formal and not (args.against and args.antt and args.rattle):
-                parser.error("--require-formal needs --against, --antt and --rattle")
-            proof_result = verify_proof(
-                args.directory, antt=args.antt, rattle=args.rattle, against=args.against
-            )
-            print(json.dumps(proof_result.as_dict()) if args.json else proof_result)
-            return int(
-                not (
-                    proof_result.full_check if args.require_formal else proof_result.ok
+        with ExitStack() as stack:
+            if args.command == "counterexample":
+                return run_counterexample(args)
+            if args.command == "collectives":
+                return run_collectives(args)
+            if args.command == "tools":
+                return run_tools(args)
+            if args.command == "verify-trace":
+                result = verify_trace(
+                    args.recording,
+                    model=args.model,
+                    out=args.out,
+                    coverage=args.coverage,
+                    require_coverage=args.require_coverage,
+                    expect=args.expect,
+                    antt=args.antt,
+                    rattle=args.rattle,
                 )
-            )
-        if args.command in ("continuity", "audit-run"):
-            report = (
-                check_continuity(read_events(args.path))
-                if args.command == "continuity"
-                else audit_run(
-                    _example_run(args.example) if args.example else args.directory
-                )
-            )
-            print(
-                json.dumps(report.as_dict(), allow_nan=False) if args.json else report
-            )
-            return 2 if report.kind == "incomplete" else int(not report.ok)
-        if args.command == "verify":
-            bundle = verify_bundle(args.directory)
-            print(json.dumps(bundle.as_dict()) if args.json else bundle)
-            return 2 if bundle.kind == "incomplete" else int(not bundle.ok)
-        if args.command == "minimize":
-            info = minimize(
-                args.path, args.out, budget=args.budget, continuity=args.continuity
-            )
-            if args.json:
-                print(json.dumps(info))
-            else:
-                print(
-                    f"{info['reduced']['kind']}  {info['events_before']} -> {info['events_after']} records"
-                )
-                if info["limit_reached"]:
-                    print(
-                        "Trial budget exhausted. The exported trace still reproduces the failure."
-                    )
-                print(f'Run python -B -S "{Path(args.out) / "test_repro.py"}"')
-            return 0
-        if args.command == "perf":
-            return _perf(args)
-        if args.command in traces:
-            return _trace(args)
-        if args.command in checks:
-            return _batch(args.path, checks[args.command][0])
-        if args.command == "certify":
-            if args.bundle is not None:
-                finding = export_proof(args.bundle, args.out)
-                print(f"Wrote {finding} evidence to {args.out}. Formal checks pending.")
-                return 0
-            records = (
-                list(_records(args.path))
-                if args.path
-                else [
-                    {"name": f"{case['id']} {stage}", **case[stage]}
-                    for case in _cases()
-                    for stage in ("before", "after")
-                ]
-            )
-            count = export_certificates(records, args.out)
-            print(f"Wrote obligations for {count} views to {args.out}.")
-            print(
-                "Verification pending. Run antt check --no-cache on the src directory."
-            )
-            return 0
-        params = vars(args).copy()
-        del params["command"]
-        as_json = params.pop("json")
-        return _check(params, as_json)
+                print(json.dumps(result.as_dict()) if args.json else result)
+                return int(not result.ok or not result.full_check)
+            if args.command in ("check-proof", "verify-proof") and args.require_formal:
+                if not args.against:
+                    parser.error("--require-formal needs --against")
+                pair = stack.enter_context(formal_tools(args.antt, args.rattle))
+                args.antt, args.rattle = pair.antt, pair.rattle
+            if args.command == "check" and vars(args).pop("installed_rattle"):
+                args.rattle = stack.enter_context(verified_tools()).rattle
+            return _run(args, traces, checks)
     except (OSError, TypeError, ValueError) as exc:
         parser.error(str(exc))
+
+
+def _run(
+    args: argparse.Namespace,
+    traces: dict[str, str],
+    checks: dict[str, tuple[Callable[..., Any], str]],
+) -> int:
+    if args.command == "demo":
+        return _demo(args)
+    if args.command == "sample":
+        package = Path(__file__).resolve().parent
+        filename = _SAMPLES[args.name] + ".jsonl"
+        path = package / "_examples" / filename
+        if not path.exists() and package.parent.name == "src":
+            path = package.parent.parent / "examples" / filename
+        data = path.read_bytes()
+        with args.out.open("xb") as stream:
+            stream.write(data)
+        print(f"Wrote {args.name} to {args.out}")
+        return 0
+    if args.command == "prove":
+        evidence = prove_trace(
+            args.recording, args.out, model=args.model, coverage=args.coverage
+        )
+        print(
+            json.dumps(asdict(evidence))
+            if args.json
+            else f"{evidence.model}  {evidence.kind}  {evidence.detail}\n"
+            f"{evidence.decisions} ordered decisions and {evidence.claims} claims exported to {args.out}. Checks pending."
+        )
+        return 0
+    if args.command == "check-proof":
+        verified = check_proof(
+            args.directory,
+            against=args.against,
+            model=args.model,
+            expect=args.expect,
+            antt=args.antt,
+            rattle=args.rattle,
+            require_formal=args.require_formal,
+            coverage=args.coverage,
+            require_coverage=args.require_coverage,
+        )
+        print(json.dumps(verified.as_dict()) if args.json else verified)
+        return int(not verified.ok)
+    if args.command == "verify-proof":
+        proof_result = verify_proof(
+            args.directory, antt=args.antt, rattle=args.rattle, against=args.against
+        )
+        print(json.dumps(proof_result.as_dict()) if args.json else proof_result)
+        return int(
+            not (proof_result.full_check if args.require_formal else proof_result.ok)
+        )
+    if args.command in ("continuity", "audit-run"):
+        report = (
+            check_continuity(read_events(args.path))
+            if args.command == "continuity"
+            else audit_run(
+                _example_run(args.example) if args.example else args.directory
+            )
+        )
+        print(json.dumps(report.as_dict(), allow_nan=False) if args.json else report)
+        return 2 if report.kind == "incomplete" else int(not report.ok)
+    if args.command == "verify":
+        bundle = verify_bundle(args.directory)
+        print(json.dumps(bundle.as_dict()) if args.json else bundle)
+        return 2 if bundle.kind == "incomplete" else int(not bundle.ok)
+    if args.command == "minimize":
+        info = minimize(
+            args.path, args.out, budget=args.budget, continuity=args.continuity
+        )
+        if args.json:
+            print(json.dumps(info))
+        else:
+            print(
+                f"{info['reduced']['kind']}  {info['events_before']} -> {info['events_after']} records"
+            )
+            if info["limit_reached"]:
+                print(
+                    "Trial budget exhausted. The exported trace still reproduces the failure."
+                )
+            print(f'Run python -B -S "{Path(args.out) / "test_repro.py"}"')
+        return 0
+    if args.command == "perf":
+        return _perf(args)
+    if args.command in traces:
+        return _trace(args)
+    if args.command in checks:
+        return _batch(args.path, checks[args.command][0])
+    if args.command == "certify":
+        if args.bundle is not None:
+            finding = export_proof(args.bundle, args.out)
+            print(f"Wrote {finding} evidence to {args.out}. Formal checks pending.")
+            return 0
+        records = (
+            list(_records(args.path))
+            if args.path
+            else [
+                {"name": f"{case['id']} {stage}", **case[stage]}
+                for case in _cases()
+                for stage in ("before", "after")
+            ]
+        )
+        count = export_certificates(records, args.out)
+        print(f"Wrote obligations for {count} views to {args.out}.")
+        print("Verification pending. Run antt check --no-cache on the src directory.")
+        return 0
+    params = vars(args).copy()
+    del params["command"]
+    as_json = params.pop("json")
+    return _check(params, as_json)
 
 
 if __name__ == "__main__":

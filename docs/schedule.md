@@ -5,7 +5,7 @@ Can a second request overwrite the page while the first request is away?
 What if the final write has been submitted but its completion has yet to arrive?
 
 Run the bundled [33-event recording](results/preemption-cpu/observer.jsonl)
-from the 3.1 wheel. The recording came from PyTorch 2.9.1 on CPU.
+from the 3.2 wheel. The recording came from PyTorch 2.9.1 on CPU.
 It uses three requests, three blocks and two asynchronous writes. Replay
 only needs Python and, for the second command, the [matching tools](tools.md#development-builds).
 

@@ -31,6 +31,27 @@ def sample():
 
 
 class SpecDecodeTests(unittest.TestCase):
+    def test_bundled_sample_and_corrupted_allocation(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "draft-check.jsonl"
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(main(["sample", "spec-decode", "--out", str(path)]), 0)
+            with redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(main(["spec-decode", str(path)]), 0)
+            report = json.loads(out.getvalue())
+            self.assertEqual(
+                (report["records"], report["requests"], report["tokens"]), (3, 4, 5)
+            )
+            self.assertFalse(report["formal"])
+            rows = [json.loads(line) for line in path.read_text().splitlines()]
+            rows[-1]["observed"] = [1, 2]
+            path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+            with redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit):
+                main(["spec-decode", str(path)])
+            self.assertIn(
+                "record 3 request 0 allocation expected 2, observed 1", err.getvalue()
+            )
+
     def test_stream(self):
         with (
             tempfile.TemporaryDirectory() as folder,

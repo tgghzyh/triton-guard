@@ -17,7 +17,7 @@ Triton attention and PyTorch sampling. The default has a 128-token
 context and 1,024 token slots plus reserved slot zero. Allow space for the model,
 CUDA workspaces and kernel compilation. Select a free GPU yourself.
 
-With the 3.1 wheel installed in that environment,
+With the 3.2 wheel installed in that environment,
 choose a new directory and run
 
 ```sh

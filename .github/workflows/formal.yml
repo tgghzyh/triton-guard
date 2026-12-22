@@ -21,8 +21,8 @@ jobs:
     name: Verify with pinned release executables
     if: >-
       github.repository == 'tgghzyh/triton-guard' &&
-      ((github.event_name == 'release' && github.event.release.tag_name == 'v3.1.0') ||
-       (github.event_name == 'push' && vars.FORMAL_RELEASE == 'v3.1.0') ||
+      ((github.event_name == 'release' && github.event.release.tag_name == 'v3.2.0') ||
+       (github.event_name == 'push' && vars.FORMAL_RELEASE == 'v3.2.0') ||
        (github.event_name == 'workflow_dispatch' && inputs.mode == 'release'))
     runs-on: ubuntu-24.04
     timeout-minutes: 120

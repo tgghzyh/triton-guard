@@ -55,6 +55,7 @@ _SAMPLES = {
     "ownership": "ownership-model",
     "copy-mismatch": "ownership-model-fault",
     "speculation": "speculation-model",
+    "spec-decode": "spec-decode",
     "invalid-path": "speculation-model-path",
     "stale-source": "rollback",
     "scatter": "scatter",

@@ -13,7 +13,7 @@ probabilities across the two engines.
 
 ## Replay the A10 example
 
-The 3.1 wheel includes [three GPU recordings](results/numeric-gpu).
+The 3.2 wheel includes [three GPU recordings](results/numeric-gpu).
 Recompute the decision on a CPU with the [matching tools](tools.md#development-builds).
 
 ```sh

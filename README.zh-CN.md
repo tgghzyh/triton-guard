@@ -8,14 +8,14 @@
 
 如果你在改推理框架的调度器、缓存分配、投机解码或异步通信，Triton Guard 可以帮你把一连串操作放在一起检查。只要录下一小段历史，就能在 CPU 上找出第一次冲突，交给没有同款显卡、也没有模型权重的人复现。
 
-[3.1 版实测](docs/results/extended.md)覆盖双机 12 卡。用 CPU 就能[定位一次写错槽位的故障](docs/results/scatter-gpu/README.md)，或[复查 SGLang 的 21 次真实槽位复用](docs/results/sglang-gpu/README.md)。3.1 安装包自带这些记录。在 CPU 上运行 `triton-guard replay-gpu triton-6-wrong-address` 即可复现写错位置。安装[匹配的验证器](docs/tools.md#development-builds)后，运行 `triton-guard replay-gpu sglang-reuse --all-layers` 可以逐层形式化复核。下方快速上手适用于已发布的版本。
+[3.1 版实测](docs/results/extended.md)覆盖双机 12 卡。用 CPU 就能[定位一次写错槽位的故障](docs/results/scatter-gpu/README.md)，或[复查 SGLang 的 21 次真实槽位复用](docs/results/sglang-gpu/README.md)。3.2 安装包自带这些记录。在 CPU 上运行 `triton-guard replay-gpu triton-6-wrong-address` 即可复现写错位置。安装[匹配的验证器](docs/tools.md#development-builds)后，运行 `triton-guard replay-gpu sglang-reuse --all-layers` 可以逐层形式化复核。下方快速上手适用于已发布的版本。
 
 ## 快速上手
 
 在 Python 3.10 或更新版本的虚拟环境里，打开一个空目录。下面的例子随安装包提供，不需要 GPU、模型或外部证明工具。
 
 ```sh
-python -m pip install triton-guard==3.1.0
+python -m pip install triton-guard==3.2.0
 triton-guard minimize --continuity --out resumed
 triton-guard verify resumed
 ```
@@ -45,6 +45,17 @@ triton-guard verify-trace resumed/trace.jsonl --model prefix --expect prefix_ove
 
 结果会包含 `"kind": "prefix_overwrite"`、`"step": 2` 和 `"full_check": true`。Rattle 回放了 **26 项判断**，AnTT 检查了 **27 条算术断言**。这里 `"ok": true` 代表发现了预期故障。**在要求无故障的 CI 里去掉 `--expect`**，同一条记录会以退出码 1 失败。
 
+### 回放投机解码改动
+
+即使返回的 token 数量正确，采样器也可能错误地接受了占位符之后的草稿。在刚才的目录用 CPU 跑内置示例，输出文件名需未被使用。
+
+```sh
+triton-guard sample spec-decode --out draft-check.jsonl
+triton-guard spec-decode draft-check.jsonl
+```
+
+结果应包含 3 条记录、4 个请求实例和 5 个比对的 token。[记录格式](docs/spec-decode.md)说明了如何检查已接受的草稿前缀、跨卡候选 ID、FP32 分数位模式，以及固定总预算下每个请求的分配量。装好验证器后，在第二条命令末尾加上 `--require-formal`，即可用 Rattle 和 AnTT 复核从这些记录提取的整数关系。检查范围限于采集到的输入。
+
 ### 试一份真实的 vLLM 记录
 
 ```sh
@@ -60,7 +71,7 @@ triton-guard audit-run --example boundary
 | 暂停的请求恢复后，缓存前缀还在吗？ | [采集 vLLM worker](docs/framework-capture.md#vllm-v1-in-process-generation)，再[检查跨批次前缀](docs/prefix-model.md)。 |
 | 异步写入完成时，原来的页是否已分给另一个请求？ | 记录[页所有权](docs/ownership-model.md)及[写入、取消和完成事件](docs/ticket-model.md)。 |
 | 投机解码有没有复制已被拒绝的候选，或读到上一轮的状态？ | 接入[指定的 SGLang 回调](docs/framework-capture.md)，再[复核选中的路径和来源](docs/speculation-model.md)。 |
-| 投机解码的返回 token 和跨卡候选分数与参考结果一致吗？给定总预算后，每个请求分到的草稿数量正确吗？ | [从源码安装，回放固定输入](docs/spec-decode.md)。 |
+| 投机解码的返回 token 和跨卡候选分数与参考结果一致吗？给定总预算后，每个请求分到的草稿数量正确吗？ | [用内置示例回放固定输入](docs/spec-decode.md)。 |
 | 多个进程的 all-reduce 顺序一致吗？缓冲区是否提前复用？ | 给每个 rank 记录[异步原地 SUM](docs/collective-capture.md)。 |
 | 想让维护者复现故障，或验证检查器能否发现改错的字段？ | [精简现有故障](docs/reproduce.md)，或[生成单字段反例](docs/counterexamples.md)并查看离线 HTML 报告。 |
 
@@ -117,7 +128,7 @@ triton-guard verify-trace generation/trace.jsonl --model prefix \
 运行 `triton-guard compatibility` 可[核对本机依赖与实测环境](docs/compatibility-matrix.md)。
 拿到失败记录后，用 [`diagnose`](docs/diagnose.md) 缩短复现步骤，离线打开 `index.html` 查看出错位置。
 
-装好 3.1 和[对应的验证器](docs/tools.md#development-builds)后，下面两条命令都能在 CPU 上复现。
+装好 3.2 和[对应的验证器](docs/tools.md#development-builds)后，下面两条命令都能在 CPU 上复现。
 
 ```sh
 triton-guard schedule --example --require-formal --json

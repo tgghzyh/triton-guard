@@ -16,7 +16,7 @@ and require no model, GPU or third-party runtime dependencies. Use a new
 output directory for every export.
 
 ```sh
-python -m pip install triton-guard
+python -m pip install triton-guard==3.2.0
 triton-guard minimize --continuity --out resumed
 triton-guard verify resumed
 ```
@@ -28,6 +28,22 @@ REPRODUCED  continuity  prefix_overwrite  step 2  request r0
 Request `r1` targeted slot 8 at step 1. The conflict becomes visible when
 `r0` expects its old prefix at step 2. The command succeeds when it
 reproduces that failure.
+
+## Replay speculative decoding on a CPU
+
+Export the included example to a new file and check it without a framework.
+
+```sh
+triton-guard sample spec-decode --out draft-check.jsonl
+triton-guard spec-decode draft-check.jsonl
+```
+
+Expect three records, four request instances and five compared tokens.
+The [recording guide](https://github.com/tgghzyh/triton-guard/blob/v3.2.0/docs/spec-decode.md)
+covers accepted draft prefixes, candidate IDs, FP32 score bits and the
+allocation of a fixed draft budget. After installing both verification
+tools, add `--require-formal` to the second command to replay the integer
+comparisons with Rattle and AnTT.
 
 ## Check a different inference invariant
 

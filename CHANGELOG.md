@@ -1,10 +1,14 @@
 # Changes
 
-## Unreleased
+## 3.2.0
 
 - [Replay speculative decoding records](docs/spec-decode.md) with
   `triton-guard spec-decode` or `check_spec_decode`. Compare returned tokens
   and candidate score bits, and check how a draft budget is allocated.
+- Export the bundled example with `triton-guard sample spec-decode --out draft-check.jsonl`.
+  Run `triton-guard spec-decode draft-check.jsonl` on a CPU. With the
+  [matching verification tools](docs/tools.md), add `--require-formal` to
+  replay the distinct integer comparisons with Rattle and AnTT.
 
 ## 3.1.0
 

@@ -11,7 +11,7 @@ These examples have no framework dependency. Install the
 [verification tools](tools.md) on a supported Linux host for strict replay.
 
 ```sh
-python -m pip install triton-guard==3.1.0
+python -m pip install triton-guard==3.2.0
 triton-guard tools install
 triton-guard tools doctor
 for check in memory attention quantization recovery progress

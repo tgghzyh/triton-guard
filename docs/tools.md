@@ -8,10 +8,14 @@ use the [source build](cold-build.md).
 
 ## Development builds
 
-The `3.1.0` wheel includes the six [CPU replay examples](results/extended.md).
+The `3.2.0` wheel includes the six [CPU replay examples](results/extended.md).
 Use `triton-guard replay-gpu sglang-reuse` to inspect a real trial without
 any compiler. For strict checks, run `triton-guard tools install`, or use the offline kit
 below. Run `triton-guard tools doctor` to verify the cached pair.
+The 3.2.0 package looks for both assets under the `v3.2.0` release.
+Older installations continue to use their own tag and cache. If the
+new assets are still being prepared, supply the matching binaries with
+`tools install --from-dir DIR`. The installer checks both pinned hashes.
 A development build never downloads release assets. The 3.0.0 driver
 lacks the scatter operations. Each tool pair has a separate cache.
 
@@ -65,7 +69,7 @@ history. It does not modify shell startup files. Verify the archive's
 digest against a trusted source before extracting it.
 
 To assemble a kit from [checked release inputs](formal-ci.md), run
-`python ci/offline_bundle.py --tools release-tools --dist dist --out triton-guard-3.1.0-linux-x86_64.tar.gz`
+`python ci/offline_bundle.py --tools release-tools --dist dist --out triton-guard-3.2.0-linux-x86_64.tar.gz`
 from the source checkout. The installer can also use the pair separately
 as described below.
 

@@ -35,7 +35,6 @@ case "${1:-}" in
 esac
 
 python3 -m triton_guard tools doctor --json | tee "$work/tools.json"
-python3 -m triton_guard spec-decode examples/spec-decode.jsonl --require-formal
 python3 -m triton_guard check --rows 1 --cols 2 --stride 2 --kernel-stride 4 --installed-rattle --json
 python3 -m triton_guard verify-trace examples/prefix-model.jsonl --model prefix --out "$work/proof" --json
 python3 -m triton_guard check-proof "$work/proof" --against examples/prefix-model.jsonl --model prefix --require-formal --json
@@ -56,6 +55,9 @@ else
     python3 -u ci/check_proofs.py
     python3 -u ci/check_models.py --require-formal --all-captures
 fi
+python3 -m triton_guard sample spec-decode --out "$work/draft-check.jsonl"
+python3 -m triton_guard spec-decode "$work/draft-check.jsonl" --require-formal \
+    --antt "$ANTT_BIN" --rattle "$RATTLE_BIN"
 python3 -B ci/check_inference.py "$RATTLE_BIN"
 python3 -B ci/check_decisions.py "$RATTLE_BIN"
 for model in attention memory quantization recovery progress; do

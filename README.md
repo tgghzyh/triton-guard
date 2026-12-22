@@ -14,7 +14,7 @@ test that a reviewer can run without your model or GPU.
 [3.1 verification results](docs/results/extended.md) include a two-host,
 12-GPU run. On a CPU you can [locate a redirected write](docs/results/scatter-gpu/README.md)
 or [replay 21 real SGLang slot reuses](docs/results/sglang-gpu/README.md).
-The 3.1 wheel includes these recordings. Run
+The 3.2 wheel includes these recordings. Run
 `triton-guard replay-gpu triton-6-wrong-address` on a CPU or use
 `triton-guard replay-gpu sglang-reuse --all-layers` with the
 [matching proof tools](docs/tools.md#development-builds).
@@ -27,7 +27,7 @@ This first example is bundled with the package. No GPU, model download
 or external proof tool is required.
 
 ```sh
-python -m pip install triton-guard==3.1.0
+python -m pip install triton-guard==3.2.0
 triton-guard minimize --continuity --out resumed
 triton-guard verify resumed
 ```
@@ -64,6 +64,24 @@ The result includes `"kind": "prefix_overwrite"`, `"step": 2` and
 `"full_check": true`. Rattle replayed **26 decisions** and AnTT checked **27 arithmetic claims**. Here `"ok": true` means the expected fault was found.
 **Omit `--expect` in a clean-run CI check.** The same faulty trace then exits 1.
 
+### Replay a speculative decoding change
+
+A sampler can return the expected number of tokens and still accept a
+draft past a placeholder. Run the bundled example on a CPU in the same
+directory. Choose a fresh output filename.
+
+```sh
+triton-guard sample spec-decode --out draft-check.jsonl
+triton-guard spec-decode draft-check.jsonl
+```
+
+Expect three records, four request instances and five compared tokens.
+The [recording guide](docs/spec-decode.md) shows how to check returned
+prefixes, candidate IDs and FP32 score bits, and the allocation of a
+fixed draft budget. After installing the tools, add `--require-formal`
+to the second command to replay the integer comparisons with Rattle and
+AnTT. A passing recording covers the inputs you captured.
+
 ### Try a real recording
 
 ```sh
@@ -82,7 +100,7 @@ an NVIDIA A10 using only the installed package. This is a metadata audit.
 | Did a paused request lose its prefix after another request wrote to the same page? | [Capture a vLLM worker](docs/framework-capture.md#vllm-v1-in-process-generation) and check [prefix continuity](docs/prefix-model.md). |
 | Did a delayed write finish after the block changed owners? | [Record ownership](docs/ownership-model.md) and [track write tickets](docs/ticket-model.md) through cancellation and completion. |
 | Did speculative decoding copy state from a rejected path or an older round? | [Observe supported SGLang callbacks](docs/framework-capture.md) and [verify the selected source](docs/speculation-model.md). |
-| Do speculative token IDs and candidate scores match the reference? Is each request's share of the draft budget correct? | [Replay fixed inputs from a source checkout](docs/spec-decode.md). |
+| Do speculative token IDs and candidate scores match the reference? Is each request's share of the draft budget correct? | [Replay fixed inputs with the bundled example](docs/spec-decode.md). |
 | Did ranks disagree on an all-reduce or reuse a buffer before completion? | [Record asynchronous in-place SUMs](docs/collective-capture.md) on each rank. |
 | Can another reviewer reproduce a suspected failure? | [Reduce a trace](docs/reproduce.md) or [generate and recheck a single-field counterexample](docs/counterexamples.md) with an offline HTML report. |
 
@@ -157,7 +175,7 @@ Run `triton-guard compatibility` to see which [recorded environments](docs/compa
 match your installation. Once a trace fails, [reduce it](docs/diagnose.md)
 and open the resulting `index.html` offline.
 
-Two short replays work without a GPU or model download. Use the 3.1
+Two short replays work without a GPU or model download. Use the 3.2
 wheel and the [matching tools](docs/tools.md#development-builds).
 
 ```sh

@@ -51,6 +51,7 @@ packages = ["src/triton_guard"]
 "examples/ownership-model.jsonl" = "triton_guard/_examples/ownership-model.jsonl"
 "examples/ownership-model-fault.jsonl" = "triton_guard/_examples/ownership-model-fault.jsonl"
 "examples/speculation-model.jsonl" = "triton_guard/_examples/speculation-model.jsonl"
+"examples/spec-decode.jsonl" = "triton_guard/_examples/spec-decode.jsonl"
 "examples/speculation-model-path.jsonl" = "triton_guard/_examples/speculation-model-path.jsonl"
 "examples/rollback.jsonl" = "triton_guard/_examples/rollback.jsonl"
 "examples/scatter.jsonl" = "triton_guard/_examples/scatter.jsonl"

@@ -1,20 +1,25 @@
 # Replay speculative decoding changes
 
-This command is available in the source checkout and is not included in
-the PyPI 3.1.0 wheel. From the repository root, use a fresh virtual environment.
-The example runs on a CPU with Python 3.10 or later.
+The command and sample ship in Triton Guard 3.2.0. The 3.1.0 wheel has
+neither. Use Python 3.10 or later in a fresh virtual environment. The
+example runs on a CPU. Run it from any working directory and choose a
+new output filename.
 
 ```sh
-python -m pip install .
-triton-guard spec-decode examples/spec-decode.jsonl
+python -m pip install triton-guard==3.2.0
+triton-guard sample spec-decode --out draft-check.jsonl
+triton-guard spec-decode draft-check.jsonl
 ```
+
+To test a checkout instead, replace the install command with
+`python -m pip install .` from its root.
 
 Expect three records, four request instances, five compared tokens and
 `"formal": false`. For formal replay, [install the verification tools](tools.md)
 and run the same check with both verifiers required.
 
 ```sh
-triton-guard spec-decode examples/spec-decode.jsonl --require-formal
+triton-guard spec-decode draft-check.jsonl --require-formal
 ```
 
 For your own recording, keep sampling policy, inputs, RNG states and request

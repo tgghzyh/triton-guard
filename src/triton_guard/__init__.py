@@ -1,7 +1,7 @@
 """Inspect inference cache traces and check kernel addressing contracts."""
 
 # Hatch and the verifier installer read this before importing the public API.
-__version__ = "3.1.0"
+__version__ = "3.2.0"
 
 from .capture import capture_sglang, capture_vllm_history
 from .collectives import check_collectives

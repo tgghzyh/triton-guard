@@ -46,6 +46,11 @@ jobs:
       - run: python -m pip install build
       - run: python -m build
       - run: python -m pip install --no-deps dist/*.whl
+      - name: Replay the installed speculative decoding sample outside the checkout
+        run: |
+          cd "$(mktemp -d)"
+          triton-guard sample spec-decode --out draft-check.jsonl
+          triton-guard spec-decode draft-check.jsonl
       - run: python -m unittest discover -s tests -v
       - run: triton-guard demo
       - run: triton-guard continuity docs/results/vllm-boundary/capture-0.jsonl --json

@@ -37,6 +37,7 @@ class TraceSuiteTests(unittest.TestCase):
             ("prefix", "prefix-model"),
             ("ownership", "ownership-model"),
             ("speculation", "speculation-model"),
+            ("spec-decode", "spec-decode"),
             ("copy-mismatch", "ownership-model-fault"),
             ("invalid-path", "speculation-model-path"),
             ("stale-source", "rollback"),

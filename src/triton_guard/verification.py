@@ -8,7 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from .proof_suite import TraceVerification, check_proof, prove_trace
-from .tools import Toolchain, verified_tools
+from .tools import Toolchain, _install_command, verified_tools
 
 
 @contextmanager
@@ -21,9 +21,11 @@ def formal_tools(
             try:
                 tools = stack.enter_context(verified_tools())
             except (ValueError, OSError) as exc:
-                raise ValueError(
-                    f"{str(exc).rstrip('.')}. Use 'triton-guard tools install' or supply --antt and --rattle"
-                ) from exc
+                message = str(exc).rstrip(".")
+                command = _install_command()
+                if command not in message:
+                    message += f". Use '{command}'"
+                raise ValueError(f"{message} or supply --antt and --rattle") from exc
             yield tools
         return
     if not antt or not rattle:

@@ -41,6 +41,10 @@ packages = ["src/triton_guard"]
 
 [tool.hatch.build.targets.wheel.force-include]
 "LICENSE" = "triton_guard/_license.txt"
+"docs/results/preemption-cpu" = "triton_guard/_preemption"
+"docs/results/numeric-gpu" = "triton_guard/_gpu/numeric-gpu"
+"docs/results/sglang-gpu" = "triton_guard/_gpu/sglang-gpu"
+"docs/results/scatter-gpu" = "triton_guard/_gpu/scatter-gpu"
 "examples/prefix-overwrite.jsonl" = "triton_guard/_prefix-overwrite.jsonl"
 "examples/prefix-model.jsonl" = "triton_guard/_examples/prefix-model.jsonl"
 "examples/prefix-model-bad.jsonl" = "triton_guard/_examples/prefix-model-bad.jsonl"
@@ -49,6 +53,7 @@ packages = ["src/triton_guard"]
 "examples/speculation-model.jsonl" = "triton_guard/_examples/speculation-model.jsonl"
 "examples/speculation-model-path.jsonl" = "triton_guard/_examples/speculation-model-path.jsonl"
 "examples/rollback.jsonl" = "triton_guard/_examples/rollback.jsonl"
+"examples/scatter.jsonl" = "triton_guard/_examples/scatter.jsonl"
 "examples/tickets.jsonl" = "triton_guard/_examples/tickets.jsonl"
 "examples/tickets-duplicate.jsonl" = "triton_guard/_examples/tickets-duplicate.jsonl"
 "examples/tickets-reuse.jsonl" = "triton_guard/_examples/tickets-reuse.jsonl"

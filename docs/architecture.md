@@ -21,8 +21,17 @@
 ## History proofs
 
 The [trace proof CLI](trace-proofs.md) builds and checks complete
-recordings. Its four extractors cover [prefix transitions](prefix-model.md),
-[ownership](ownership-model.md), [write tickets](ticket-model.md) and [speculative paths](speculation-model.md).
+recordings. Its five extractors cover [prefix transitions](prefix-model.md),
+[ownership](ownership-model.md), [write tickets](ticket-model.md), [speculative paths](speculation-model.md)
+and [word-level scatter effects](scatter-model.md).
+
+The [SGLang service recorder](sglang-service.md) checks greedy outputs
+against a separate server and associates worker-layer addresses with
+allocation and prefix events. The [two-host reader](multinode.md)
+checks per-rank receipts, submitted and completed operations and the
+actual SUM vectors. The service and collective importers validate their
+own observations before using the common proof pipeline.
+
 The verifier derives the obligations again from the supplied recording.
 A separate [reader for each model](../src/triton_guard/_binding.py)
 consumes the ordered calls, carrying scalar results into later arguments.

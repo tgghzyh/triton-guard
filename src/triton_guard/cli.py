@@ -13,25 +13,40 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__
+from .attention import register_attention, run_attention
 from .certificates import export_certificates
 from .collectives import register_collectives, run_collectives
+from .compat import register_compat, run_compat
 from .continuity import check_continuity
 from .counterexample import register_counterexample, run_counterexample
+from .diagnose import register_diagnose, run_diagnose
+from .distributed_kv import register_distributed_kv, run_distributed_kv
+from .gpu_examples import register_gpu_examples, run_gpu_example
 from .inspection import TRACE_CHECKERS, inspect_trace
 from .layout import check_layout
 from .layout_proof import verify_layout
+from .memory import register_memory, run_memory
+from .multinode import register_multinode, run_multinode
+from .numerics import register_numerics, run_numerics
 from .paged import check_paged_kv
 from .perf import compare_performance
+from .progress import register_progress, run_progress
 from .proof import export_proof, verify_proof
 from .proof_suite import MODELS, check_proof, prove_trace
+from .quantization import register_quantization, run_quantization
+from .recovery import register_recovery, run_recovery
 from .repro import minimize
 from .run import audit_run
+from .schedule import register_schedule, run_schedule
+from .sglang_capture import register_sglang_capture, run_sglang_capture
+from .sglang_service import register_service, run_service
 from .speculative import check_speculative
 from .tools import register_tools, run_tools, verified_tools
 from .trace import read_events
 from .trace import unique_fields as _unique_fields
 from .verification import formal_tools, verify_trace
 from .verify import verify_bundle
+from .vllm_scatter import register_vllm_scatter, run_vllm_scatter
 
 _SAMPLES = {
     "prefix": "prefix-model",
@@ -41,6 +56,7 @@ _SAMPLES = {
     "speculation": "speculation-model",
     "invalid-path": "speculation-model-path",
     "stale-source": "rollback",
+    "scatter": "scatter",
     "tickets": "tickets",
     "duplicate-complete": "tickets-duplicate",
     "pending-write": "tickets-reuse",
@@ -195,7 +211,22 @@ def main(argv: list[str] | None = None) -> int:
         "--version", action="version", version="%(prog)s " + __version__
     )
     commands = parser.add_subparsers(dest="command", required=True)
+    register_compat(commands)
+    register_diagnose(commands)
+    register_distributed_kv(commands)
+    register_numerics(commands)
+    register_memory(commands)
+    register_quantization(commands)
+    register_progress(commands)
+    register_recovery(commands)
+    register_attention(commands)
+    register_schedule(commands)
     register_tools(commands)
+    register_gpu_examples(commands)
+    register_vllm_scatter(commands)
+    register_multinode(commands)
+    register_service(commands)
+    register_sglang_capture(commands)
     register_collectives(commands)
     register_counterexample(commands)
     demo = commands.add_parser("demo", help="Replay reduced SGLang and vLLM cases")
@@ -407,6 +438,36 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         with ExitStack() as stack:
+            if args.command == "compatibility":
+                return run_compat(args)
+            if args.command == "diagnose":
+                return run_diagnose(args)
+            if args.command == "distributed-kv":
+                return run_distributed_kv(args)
+            if args.command == "numerics":
+                return run_numerics(args)
+            if args.command == "memory":
+                return run_memory(args)
+            if args.command == "quantization":
+                return run_quantization(args)
+            if args.command == "progress":
+                return run_progress(args)
+            if args.command == "recovery":
+                return run_recovery(args)
+            if args.command == "attention":
+                return run_attention(args)
+            if args.command == "schedule":
+                return run_schedule(args)
+            if args.command == "replay-gpu":
+                return run_gpu_example(args)
+            if args.command == "capture-sglang-service":
+                return run_sglang_capture(args)
+            if args.command == "capture-vllm-scatter":
+                return run_vllm_scatter(args)
+            if args.command == "check-sglang-service":
+                return run_service(args)
+            if args.command == "multinode":
+                return run_multinode(args)
             if args.command == "counterexample":
                 return run_counterexample(args)
             if args.command == "collectives":

@@ -1,0 +1,2 @@
+{"step": 0, "num_blocks": 2, "block_size": 4, "width": 64, "slot_mapping": [7, 0, -1]}
+{"step": 1, "num_blocks": 2, "block_size": 4, "width": 64, "slot_mapping": [4, 7]}

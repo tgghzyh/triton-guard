@@ -70,6 +70,7 @@ in the input rejects the requested target.
 | --- | --- | --- |
 | `prefix` | Redirect a retained table entry with no new writes in that row to the next page modulo pool size. For a request seen at least three times, also try giving one intermediate append a fresh alias. | Only retained table entries may change. Every individual batch still has to pass slot checks. |
 | `ownership` | Flip the low bit of the last copied or retained word. Also try older generations and different aliases. | Only detach words may change. |
+| `scatter` | Flip one observed bit in a written or untouched word, skip or redirect a store, write on a padding lane or break the next launch’s input snapshot. | All dimensions, steps and slot mappings remain fixed. |
 | `tickets` | Change a completion or cancellation's generation, alias, block or ticket ID. Also try the detach and page edits above. | Only detach words may change. A trace without snapshots may have no eligible edits. |
 | `speculation` | Change the source generation, select a different slot, change the resolver alias or break a selected edge. | Only the copy's source generation and slot may change. |
 

@@ -1,5 +1,41 @@
 # Changes
 
+## 3.1.0
+
+- [Check stream visibility and races](docs/memory.md), including readbacks
+  from two CUDA streams. Replay [attention](docs/attention.md) with both
+  rotary layouts, window edges and fully masked rows.
+- Bound each [FP8 and INT4 dot-product prefix](docs/quantization.md). Test
+  [replica failover](docs/recovery.md) and [FIFO deadlines](docs/progress.md).
+- Cross-check the Python verdicts against an executable translation of the
+  [96 Rattle functions](docs/contract-inventory.md). CI compares syntax trees
+  and independent answers, including eight new contract mutations.
+
+- [Replay a sealed schedule](docs/schedule.md) with shared pages, preemption
+  and asynchronous completions. Add thirteen Rattle contracts, finite-domain
+  driver comparisons and [induction over pinned intervals](rattle/theory/README.md).
+- Require a same-generation producer for every read and share. Check
+  coverage of [each source contract](docs/contract-inventory.md) in CI.
+- [Compare selected-token probabilities](docs/numerics.md) with FP32
+  recomputation and [check distributed KV transfers](docs/distributed-kv.md).
+- [Inspect local package compatibility](docs/compatibility-matrix.md)
+  and [reduce a failure to an offline replay](docs/diagnose.md).
+
+- Replay six bundled GPU captures on a CPU with `replay-gpu`. Require
+  separate prefix proofs for every SGLang layer with `--all-layers`.
+- Run `capture-vllm-scatter` and `capture-sglang-service` from an installed
+  wheel. Development builds require a matching offline tool pair.
+
+- Check [KV scatter](docs/scatter-model.md) addresses and readbacks, including
+  a [vLLM readback probe](docs/vllm-scatter-capture.md).
+- Add [two-host SUM](docs/multinode.md) and [SGLang HTTP](docs/sglang-service.md)
+  recordings with offline verification. Use `--reuse` to check real slot
+  recycling or replay the [A10 samples](docs/results/sglang-gpu/README.md) on a CPU.
+- Run the [offline kit from Windows](docs/tools.md#windows-with-wsl2)
+  using an existing WSL2 distribution, even without pip.
+
+See the [3.1 verification record](docs/results/extended.md).
+
 ## 3.0.0
 
 These are development milestones included in 3.0. They share one

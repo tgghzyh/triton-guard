@@ -7,6 +7,307 @@ fn main() {
     // A single invocation can replay several fixed-arity decisions.
     // The caller checks one response for each command in the original order.
     while let Some(first) = args.next() {
+        if first.as_str() == "attention_visible" {
+            let q: u32 = args.next().unwrap().parse().unwrap();
+            let k: u32 = args.next().unwrap().parse().unwrap();
+            let window: u32 = args.next().unwrap().parse().unwrap();
+            let valid: u32 = args.next().unwrap().parse().unwrap();
+            assert!(valid <= 1);
+            let result = rowguard::attention_visible(q, k, window, valid);
+            println!("{result}");
+            continue;
+        }
+        if first.as_str() == "memory_race" {
+            let a_start: u32 = args.next().unwrap().parse().unwrap();
+            let a_end: u32 = args.next().unwrap().parse().unwrap();
+            let b_start: u32 = args.next().unwrap().parse().unwrap();
+            let b_end: u32 = args.next().unwrap().parse().unwrap();
+            let write_a: u32 = args.next().unwrap().parse().unwrap();
+            let write_b: u32 = args.next().unwrap().parse().unwrap();
+            let ab: u32 = args.next().unwrap().parse().unwrap();
+            let ba: u32 = args.next().unwrap().parse().unwrap();
+            assert!(a_start < a_end);
+            assert!(b_start < b_end);
+            assert!(write_a <= 1);
+            assert!(write_b <= 1);
+            assert!(ab <= 1);
+            assert!(ba <= 1);
+            let result = rowguard::memory_race(a_start, a_end, b_start, b_end, write_a, write_b, ab, ba);
+            println!("{result}");
+            continue;
+        }
+        if first.as_str() == "quant_bound" {
+            let a: u32 = args.next().unwrap().parse().unwrap();
+            let b: u32 = args.next().unwrap().parse().unwrap();
+            let da: u32 = args.next().unwrap().parse().unwrap();
+            let db: u32 = args.next().unwrap().parse().unwrap();
+            assert!(a < 1073741824);
+            assert!(b < 1073741824);
+            assert!(da < 1073741824);
+            assert!(db < 1073741824);
+            let result = rowguard::quant_bound(a, b, da, db);
+            println!("{result}");
+            continue;
+        }
+        if first.as_str() == "quorum" {
+            let members: u32 = args.next().unwrap().parse().unwrap();
+            let votes: u32 = args.next().unwrap().parse().unwrap();
+            let result = rowguard::quorum(members, votes);
+            println!("{result}");
+            continue;
+        }
+        if first.as_str() == "replica_ack" {
+            let term: u32 = args.next().unwrap().parse().unwrap();
+            let incoming: u32 = args.next().unwrap().parse().unwrap();
+            let base: u32 = args.next().unwrap().parse().unwrap();
+            let index: u32 = args.next().unwrap().parse().unwrap();
+            let live: u32 = args.next().unwrap().parse().unwrap();
+            let matches: u32 = args.next().unwrap().parse().unwrap();
+            assert!(live <= 1);
+            assert!(matches <= 1);
+            let result = rowguard::replica_ack(term, incoming, base, index, live, matches);
+            println!("{result}");
+            continue;
+        }
+        if first.as_str() == "recover_tip" {
+            let term: u32 = args.next().unwrap().parse().unwrap();
+            let incoming: u32 = args.next().unwrap().parse().unwrap();
+            let tip: u32 = args.next().unwrap().parse().unwrap();
+            let length: u32 = args.next().unwrap().parse().unwrap();
+            let common: u32 = args.next().unwrap().parse().unwrap();
+            let result = rowguard::recover_tip(term, incoming, tip, length, common);
+            println!("{result}");
+            continue;
+        }
+        if first.as_str() == "queue_budget" {
+            let ahead: u32 = args.next().unwrap().parse().unwrap();
+            let period: u32 = args.next().unwrap().parse().unwrap();
+            let age: u32 = args.next().unwrap().parse().unwrap();
+            assert!(age < period);
+            assert!(ahead < 4294967295);
+            let result = rowguard::queue_budget(ahead, period, age);
+            println!("{result}");
+            continue;
+        }
+        if first.as_str() == "queue_head" {
+            let oldest: u32 = args.next().unwrap().parse().unwrap();
+            let selected: u32 = args.next().unwrap().parse().unwrap();
+            let period: u32 = args.next().unwrap().parse().unwrap();
+            let age: u32 = args.next().unwrap().parse().unwrap();
+            assert!(oldest > 0);
+            assert!(age < period);
+            let result = rowguard::queue_head(oldest, selected, period, age);
+            println!("{result}");
+            continue;
+        }
+        if first.as_str() == "kv_visible" {
+            let op: u32 = args.next().unwrap().parse().unwrap();
+            let generation: u32 = args.next().unwrap().parse().unwrap();
+            let published: u32 = args.next().unwrap().parse().unwrap();
+            let last: u32 = args.next().unwrap().parse().unwrap();
+            assert!(op >= 4);
+            assert!(op <= 10);
+            assert!(generation > 0);
+            assert!(last <= 1);
+            let result = rowguard::kv_visible(op, generation, published, last);
+            println!("{result}");
+            continue;
+        }
+        if first.as_str() == "kv_consume" {
+            let op: u32 = args.next().unwrap().parse().unwrap();
+            let generation: u32 = args.next().unwrap().parse().unwrap();
+            let published: u32 = args.next().unwrap().parse().unwrap();
+            let pending: u32 = args.next().unwrap().parse().unwrap();
+            assert!(op >= 4);
+            assert!(op <= 10);
+            assert!(pending <= 1);
+            let result = rowguard::kv_consume(op, generation, published, pending);
+            println!("{result}");
+            continue;
+        }
+        if first.as_str() == "kv_origin" {
+            let op: u32 = args.next().unwrap().parse().unwrap();
+            let seq: u32 = args.next().unwrap().parse().unwrap();
+            let prior: u32 = args.next().unwrap().parse().unwrap();
+            let source: u32 = args.next().unwrap().parse().unwrap();
+            assert!(op >= 4);
+            assert!(op <= 10);
+            let result = rowguard::kv_origin(op, seq, prior, source);
+            println!("{result}");
+            continue;
+        }
+        if first.as_str() == "kv_completion" {
+            let op: u32 = args.next().unwrap().parse().unwrap();
+            let pending: u32 = args.next().unwrap().parse().unwrap();
+            let observed: u32 = args.next().unwrap().parse().unwrap();
+            let actor: u32 = args.next().unwrap().parse().unwrap();
+            let issuer: u32 = args.next().unwrap().parse().unwrap();
+            let block: u32 = args.next().unwrap().parse().unwrap();
+            let issued_block: u32 = args.next().unwrap().parse().unwrap();
+            let tag: u32 = args.next().unwrap().parse().unwrap();
+            let issued_tag: u32 = args.next().unwrap().parse().unwrap();
+            assert!(op >= 4);
+            assert!(op <= 10);
+            let result = rowguard::kv_completion(op, pending, observed, actor, issuer, block, issued_block, tag, issued_tag);
+            println!("{result}");
+            continue;
+        }
+        if first.as_str() == "sched_commit" {
+            let phase: u32 = args.next().unwrap().parse().unwrap();
+            let op: u32 = args.next().unwrap().parse().unwrap();
+            let held: u32 = args.next().unwrap().parse().unwrap();
+            let pending: u32 = args.next().unwrap().parse().unwrap();
+            let observed: u32 = args.next().unwrap().parse().unwrap();
+            assert!(phase <= 3);
+            assert!(op <= 3);
+            let result = rowguard::sched_commit(phase, op, held, pending, observed);
+            println!("{result}");
+            continue;
+        }
+        if first.as_str() == "kv_commit" {
+            let phase: u32 = args.next().unwrap().parse().unwrap();
+            let op: u32 = args.next().unwrap().parse().unwrap();
+            let refs: u32 = args.next().unwrap().parse().unwrap();
+            let member: u32 = args.next().unwrap().parse().unwrap();
+            let peer: u32 = args.next().unwrap().parse().unwrap();
+            let pending: u32 = args.next().unwrap().parse().unwrap();
+            let after_phase: u32 = args.next().unwrap().parse().unwrap();
+            let after_refs: u32 = args.next().unwrap().parse().unwrap();
+            let after_pending: u32 = args.next().unwrap().parse().unwrap();
+            assert!(phase <= 3);
+            assert!(op >= 4);
+            assert!(op <= 10);
+            assert!(member <= 1);
+            assert!(peer <= 1);
+            assert!(pending <= 1);
+            let result = rowguard::kv_commit(phase, op, refs, member, peer, pending, after_phase, after_refs, after_pending);
+            println!("{result}");
+            continue;
+        }
+        if first.as_str() == "sched_phase" {
+            let phase: u32 = args.next().unwrap().parse().unwrap();
+            let op: u32 = args.next().unwrap().parse().unwrap();
+            assert!(phase <= 3);
+            assert!(op <= 10);
+            let result = rowguard::sched_phase(phase, op);
+            println!("{result}");
+            continue;
+        }
+        if first.as_str() == "sched_fence" {
+            let op: u32 = args.next().unwrap().parse().unwrap();
+            let held: u32 = args.next().unwrap().parse().unwrap();
+            let pending: u32 = args.next().unwrap().parse().unwrap();
+            assert!(op <= 3);
+            let result = rowguard::sched_fence(op, held, pending);
+            println!("{result}");
+            continue;
+        }
+        if first.as_str() == "capture_position" {
+            let cursor: u32 = args.next().unwrap().parse().unwrap();
+            let planned: u32 = args.next().unwrap().parse().unwrap();
+            let recorded: u32 = args.next().unwrap().parse().unwrap();
+            let observed: u32 = args.next().unwrap().parse().unwrap();
+            let sealed: u32 = args.next().unwrap().parse().unwrap();
+            let result = rowguard::capture_position(cursor, planned, recorded, observed, sealed);
+            println!("{result}");
+            continue;
+        }
+        if first.as_str() == "capture_field" {
+            let planned: u32 = args.next().unwrap().parse().unwrap();
+            let recorded: u32 = args.next().unwrap().parse().unwrap();
+            let observed: u32 = args.next().unwrap().parse().unwrap();
+            let result = rowguard::capture_field(planned, recorded, observed);
+            println!("{result}");
+            continue;
+        }
+        if first.as_str() == "kv_epoch" {
+            let previous: u32 = args.next().unwrap().parse().unwrap();
+            let tag: u32 = args.next().unwrap().parse().unwrap();
+            let fresh: u32 = args.next().unwrap().parse().unwrap();
+            assert!(fresh <= 1);
+            let result = rowguard::kv_epoch(previous, tag, fresh);
+            println!("{result}");
+            continue;
+        }
+        if first.as_str() == "kv_refs" {
+            let op: u32 = args.next().unwrap().parse().unwrap();
+            let refs: u32 = args.next().unwrap().parse().unwrap();
+            let member: u32 = args.next().unwrap().parse().unwrap();
+            let peer: u32 = args.next().unwrap().parse().unwrap();
+            assert!(op >= 4);
+            assert!(op <= 10);
+            assert!(member <= 1);
+            assert!(peer <= 1);
+            let result = rowguard::kv_refs(op, refs, member, peer);
+            println!("{result}");
+            continue;
+        }
+        if first.as_str() == "kv_pending" {
+            let op: u32 = args.next().unwrap().parse().unwrap();
+            let pending: u32 = args.next().unwrap().parse().unwrap();
+            assert!(op >= 4);
+            assert!(op <= 10);
+            assert!(pending <= 1);
+            let result = rowguard::kv_pending(op, pending);
+            println!("{result}");
+            continue;
+        }
+        if first.as_str() == "scatter_route" {
+            let active: u32 = args.next().unwrap().parse().unwrap();
+            let slot: u32 = args.next().unwrap().parse().unwrap();
+            let slots: u32 = args.next().unwrap().parse().unwrap();
+            let width: u32 = args.next().unwrap().parse().unwrap();
+            let lane: u32 = args.next().unwrap().parse().unwrap();
+            let observed: u64 = args.next().unwrap().parse().unwrap();
+            assert!(active <= 1);
+            assert!(lane < width);
+            let result = rowguard::scatter_route(
+                active, slot, slots, width, lane, observed
+            );
+            println!("{result}");
+            continue;
+        }
+        if first.as_str() == "scatter_claim" {
+            let prior: u64 = args.next().unwrap().parse().unwrap();
+            let source: u32 = args.next().unwrap().parse().unwrap();
+            let value: u32 = args.next().unwrap().parse().unwrap();
+            assert!(source < 4294967294);
+            let result = rowguard::scatter_claim(
+                prior, source, value
+            );
+            println!("{result}");
+            continue;
+        }
+        if first.as_str() == "scatter_word" {
+            let receipt: u64 = args.next().unwrap().parse().unwrap();
+            let address: u32 = args.next().unwrap().parse().unwrap();
+            let target: u32 = args.next().unwrap().parse().unwrap();
+            let source: u32 = args.next().unwrap().parse().unwrap();
+            let value: u32 = args.next().unwrap().parse().unwrap();
+            let before: u32 = args.next().unwrap().parse().unwrap();
+            assert!(source < 4294967294);
+            let result = rowguard::scatter_word(
+                receipt, address, target, source, value, before
+            );
+            println!("{result}");
+            continue;
+        }
+        if first.as_str() == "scatter_effect" {
+            let receipt: u64 = args.next().unwrap().parse().unwrap();
+            let address: u32 = args.next().unwrap().parse().unwrap();
+            let target: u32 = args.next().unwrap().parse().unwrap();
+            let source: u32 = args.next().unwrap().parse().unwrap();
+            let value: u32 = args.next().unwrap().parse().unwrap();
+            let before: u32 = args.next().unwrap().parse().unwrap();
+            let observed: u32 = args.next().unwrap().parse().unwrap();
+            assert!(source < 4294967294);
+            let result = rowguard::scatter_effect(
+                receipt, address, target, source, value, before,
+                observed
+            );
+            println!("{result}");
+            continue;
+        }
         if first.as_str() == "prefix_entry" {
             let step: u32 = args.next().unwrap().parse().unwrap();
             let length: u32 = args.next().unwrap().parse().unwrap();

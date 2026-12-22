@@ -11,11 +11,15 @@ from contextlib import ExitStack, redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
-from triton_guard import tools
+from triton_guard import __version__, tools
 from triton_guard.cli import main
+from triton_guard.verification import formal_tools
 
 
 class ToolCommands(unittest.TestCase):
+    def test_tools_follow_package_version(self):
+        self.assertEqual(tools._VERSION, __version__)
+
     def test_unsupported_host_is_actionable_before_install(self):
         for action in ("install", "doctor"):
             with (
@@ -121,6 +125,18 @@ class LinuxInstallation(unittest.TestCase):
                 tools.doctor_tools()
             self.assertNotEqual(self.install(), installed)
         self.assertEqual(tools.doctor_tools(), installed)
+
+    def test_two_pinned_builds_do_not_replace_each_other(self):
+        first = self.install()
+        data = b"next replay"
+        (self.offline / "triton-guard-replay-linux-x86_64").write_bytes(data)
+        with patch.object(tools, "_REPLAY_SHA256", hashlib.sha256(data).hexdigest()):
+            with self.assertRaisesRegex(ValueError, "tools install"):
+                tools.doctor_tools()
+            second = self.install()
+            self.assertNotEqual(second.rattle.parent, first.rattle.parent)
+            self.assertEqual(second.rattle.read_bytes(), data)
+        self.assertEqual(tools.doctor_tools(), first)
 
     def test_corrupt_offline_file_never_reaches_the_probe(self):
         (self.offline / "triton-guard-replay-linux-x86_64").write_bytes(b"changed")
@@ -231,6 +247,25 @@ class LinuxInstallation(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "changed"):
             tools.doctor_tools()
 
+    @patch.object(tools, "_VERSION", "3.1.0.dev0")
+    def test_development_build_requires_matching_offline_pair_on_first_use(self):
+        for action in ("doctor", "install"):
+            with redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(main(["tools", action, "--json"]), 2)
+            result = json.loads(output.getvalue())
+            self.assertEqual(result["version"], "3.1.0.dev0")
+            self.assertIn("tools install --from-dir DIR", result["error"])
+        with self.assertRaisesRegex(ValueError, "--from-dir DIR"), formal_tools():
+            self.fail("unexpected verifier pair")
+        self.net.assert_not_called()
+        self.probe.assert_not_called()
+        current = self.install()
+        self.assertIn("tools-v3.1.0.dev0-", current.antt.parent.name)
+        self.assertEqual(tools.install_tools(), current)
+        self.assertEqual(tools.doctor_tools(), current)
+        self.net.assert_not_called()
+
+    @patch.object(tools, "_VERSION", "3.0.0")
     def test_follows_only_fixed_asset_names_and_checks_network_bytes(self):
         def response(url, timeout):
             self.assertGreater(timeout, 0)
@@ -249,6 +284,7 @@ class LinuxInstallation(unittest.TestCase):
                 f"https://github.com/tgghzyh/triton-guard/releases/download/v{tools._VERSION}/{asset}",
             )
 
+    @patch.object(tools, "_VERSION", "3.0.0")
     def test_download_error_keeps_cache_empty_and_suggests_offline(self):
         self.net.side_effect = TimeoutError()
         with self.assertRaisesRegex(ValueError, "--from-dir"):

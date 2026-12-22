@@ -242,9 +242,9 @@ def _validate(report: Any) -> None:
         raise ValueError("missing or unexpected report fields")
     version = report["version"]
     if not isinstance(version, str) or not re.fullmatch(
-        r"[0-9]+\.[0-9]+\.[0-9]+", version
+        r"[0-9]+\.[0-9]+\.[0-9]+(?:\.dev[0-9]+)?", version
     ):
-        raise ValueError("expected a numeric package version such as 1.0.0")
+        raise ValueError("expected a package version such as 1.0.0 or 3.1.0.dev0")
     if not all(type(report[k]) is bool for k in ("demo", "limit_reached")):
         raise ValueError("demo and limit_reached must be booleans")
     if not _number(report["trials"]):

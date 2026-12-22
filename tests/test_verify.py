@@ -98,6 +98,21 @@ class TestVerify(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "CHANGED"):
                     verify_bundle(self.folder).require_ok()
 
+    def test_release_and_development_report_versions(self):
+        minimize(None, self.folder)
+        data = json.loads(self.report.read_bytes())
+        for value in ("3.0.0", "3.1.0.dev0", "3.1.0.dev12"):
+            with self.subTest(version=value):
+                data["version"] = value
+                self.report.write_text(json.dumps(data), encoding="utf-8")
+                verify_bundle(self.folder).require_ok()
+        for value in ("3.1.0.dev", "3.1.0-dev0", "3.1.0.dev1/", "3.1.0.dev0\n"):
+            with self.subTest(version=value):
+                data["version"] = value
+                self.report.write_text(json.dumps(data), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "package version"):
+                    verify_bundle(self.folder)
+
     def test_truncated_and_missing_evidence(self):
         minimize(None, self.folder)
         lines = self.trace.read_text("utf-8").splitlines()

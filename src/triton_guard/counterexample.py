@@ -18,11 +18,12 @@ from .repro import _recording_digest
 from .trace import read_events
 from .verification import verify_trace
 
-_MODELS = ("prefix", "ownership", "tickets", "speculation")
+_MODELS = ("prefix", "ownership", "tickets", "speculation", "scatter")
 _LIMIT = 16 * 1024**2
 _Record = dict[str, Any]
 _History = list[_Record]
 _RULES = {
+    "scatter": "Flip one readback bit, alter a store address or break a launch snapshot link.",
     "prefix": "Redirect a retained page or split one intermediate request alias, leaving every write intact.",
     "ownership": "Change the last copied or retained word, then try an older generation or another holder.",
     "tickets": "Change callback identity or a detach word, then try an older generation or another holder.",
@@ -57,6 +58,34 @@ class _Edit:
 def _edits(model: str, events: _History, locked: bool) -> Iterator[_Edit]:
     # A plan fixes the scheduler fields. Never synthesize a matching plan
     # from a modified recording or relax the plan to admit a mutation.
+    if model == "scatter":
+        # Try one representative of each fault class before moving to the
+        # next launch. Preserve all planned dimensions and slot assignments.
+        for line, event in enumerate(events, 1):
+            addresses = event["addresses"]
+            active = next((i for i, a in enumerate(addresses) if a >= 0), None)
+            padding = next((i for i, a in enumerate(addresses) if a == -1), None)
+            after = event["after"]
+            written = set(addresses)
+            if active is not None:
+                addr = addresses[active]
+                yield _Edit(line, "after", (addr,), after[addr], after[addr] ^ 1)
+                yield _Edit(line, "addresses", (active,), addr, -1)
+                if len(after) > 1:
+                    yield _Edit(
+                        line, "addresses", (active,), addr, (addr + 1) % len(after)
+                    )
+            if padding is not None:
+                yield _Edit(line, "addresses", (padding,), -1, 0)
+            untouched = next((a for a in range(len(after)) if a not in written), None)
+            if untouched is not None:
+                old = after[untouched]
+                yield _Edit(line, "after", (untouched,), old, old ^ 1)
+            if line > 1:
+                old = event["before"][0]
+                yield _Edit(line, "before", (0,), old, old ^ 1)
+        return
+
     if model == "prefix":
         prior: dict[str, int] = {}
         for line, e in enumerate(events, 1):
@@ -191,6 +220,8 @@ def _locate(model: str, events: _History, kind: str, step: int) -> int:
 def _context(model: str, events: _History, line: int, kind: str) -> list[int]:
     """Return related earlier lines as context, without dropping trace events."""
     fault = events[line - 1]
+    if model == "scatter":
+        return [line - 1] if line > 1 else []
     if model == "prefix":
         diagnostic = check_continuity(events).diagnostic()
         steps = {diagnostic.get("previous_step"), diagnostic.get("write_step")}
@@ -370,9 +401,14 @@ def _html(report: _Record, events: _History) -> str:
                 if edit and line == edit["line"]
                 else "Related event"
             )
+            description = (
+                f"KV scatter · slots {row['slot_mapping']} · {row['width']} words per slot"
+                if "addresses" in row
+                else f"{row.get('op', 'batch')} · {row.get('request', row.get('requests', ''))}"
+            )
             parts.append(f"""<li class="{"fault" if failure else "context"}"><article>
             <strong>{role} · line {line} · step {row["step"]}</strong>
-            <div>{text(row.get("op", "batch"))} &nbsp; {text(row.get("request", row.get("requests")))}</div>
+            <div>{text(description)}</div>
             <details><summary>Event excerpt</summary><code>{text(json.dumps(row, sort_keys=True))}</code></details>
             </article></li>""")
         parts.append(
@@ -522,6 +558,18 @@ def _build(
     return report
 
 
+def _export_tree(work: Path, target: Path) -> None:
+    """Create new evidence files without copying filesystem-specific metadata."""
+    target.mkdir(mode=0o700)
+    for source in sorted(work.rglob("*")):
+        dest = target / source.relative_to(work)
+        if source.is_dir():
+            dest.mkdir(mode=0o700)
+        else:
+            with dest.open("xb") as stream:
+                stream.write(source.read_bytes())
+
+
 def _compare(reference: Path, submitted: Path) -> None:
     # Walk only the locally generated tree. Never run submitted scripts,
     # parse a supplied manifest for policy, or follow links into a proof.
@@ -589,15 +637,7 @@ def counterexample(
         if check is not None:
             _compare(work, Path(check))
         elif out is not None:
-            target = Path(out)
-            target.mkdir(mode=0o700)
-            for source in sorted(work.rglob("*")):
-                dest = target / source.relative_to(work)
-                if source.is_dir():
-                    dest.mkdir(mode=0o700)
-                else:
-                    with dest.open("xb") as stream:
-                        stream.write(source.read_bytes())
+            _export_tree(work, Path(out))
         return report
 
 

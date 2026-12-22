@@ -7,7 +7,7 @@ artifacts or requires a GPU.
 
 | Job | Trigger | Coverage |
 | --- | --- | --- |
-| Release | Publication of `v3.0.0`, manual `release`, or pushes to `main` after opt-in | Install the fixed pair, check positive and negative controls, replay all driver fixtures, check AnTT theory and generated proofs, run all bundled captures and the unit suite. |
+| Release | Publication of `v3.1.0`, manual `release`, or pushes to `main` after opt-in | Install the fixed pair, check positive and negative controls, replay all driver fixtures, check AnTT theory and generated proofs, run all bundled captures and the unit suite. |
 | Source | Explicitly enabled manual `source` from the upstream `main` branch | Install the staged pair offline, check the trusted compiler, prove the current library, reject each mutated implementation, rebuild the replay executable, check the AnTT theory and generated proofs, run all bundled captures and the unit suite with that build. |
 
 Both exercise `verify-trace`, `check-proof --require-formal` and
@@ -17,6 +17,35 @@ pinned executable's behavior. Only the source job discharges the Rattle
 proofs for the checkout. The [formal check](../ci/check_formal.sh) stops
 on the first failed build, unexpected acceptance, rejection for the wrong
 reason or failed replay.
+
+## Verify the decision layer
+
+Run `python ci/check_refinement.py` without a GPU to check all 96
+functions and the driver. With a matching compiled driver, run
+`python ci/check_decisions.py "$RATTLE_BIN"` for boundary inputs and
+`python ci/check_inference.py "$RATTLE_BIN"` for independent oracles.
+Both formal modes also replay the five [inference examples](assurance.md).
+
+## Check the scheduler implementation
+
+The [scheduler comparison](../ci/check_scheduler.py) calls the driver
+on finite domains, including all lifecycle edges and selected integer
+boundaries. It also exercises a 32-request history, checks answer order
+and detects missing or extra responses. Run it independently with
+`python3 -Bu ci/check_scheduler.py /absolute/path/to/replay`.
+The [finite control graph](schedule.md#explore-the-bounded-control-graph)
+checks transition acceptance and a path to retirement. The [inventory](contract-inventory.md)
+checks the source, rejection controls, driver and fixed inputs for omissions.
+The [source checks](../ci/check_formal.sh) separately run Rattle over
+the full contract domains.
+
+## Test the development build
+
+Use `source` with matching `TG_ASSETS` for development. The release job
+targets the 3.1.0 tool pair and must run on its matching
+revision. A development build rejects implicit downloads. Check the
+package version, binary hashes and versioned third-party notice together
+when assembling the [offline kit](tools.md#offline-setup).
 
 ## Prepare the release files locally
 
@@ -103,7 +132,7 @@ of workflow edits.
 
 Run `bash ci/formal_ci.sh release` on a compatible connected Linux host.
 Once the release files are available, setting repository variable
-`FORMAL_RELEASE` to `v3.0.0` also enables release checks on pushes
+`FORMAL_RELEASE` to `v3.1.0` also enables release checks on pushes
 to `main`. Leave this unset before publishing or when working on an
 incompatible driver protocol. Update the workflow tag and the Python
 pins together for the next release.

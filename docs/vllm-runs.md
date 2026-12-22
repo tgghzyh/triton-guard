@@ -117,8 +117,27 @@ expected values. See [capture limits](vllm.md#supported-inputs).
 
 ### Additional experiments
 
-The following variants still need GPU validation. Run them separately on
-compatible hardware and attention backends.
+The development branch ran each variant below with Qwen3-0.6B on
+an A10 and an RTX 3080. Each device recorded five alternating
+baseline/capture pairs per variant. The table gives totals **per device**.
+
+| Variant | Pairs | Captured requests | Batch records | Slot updates |
+| --- | ---: | ---: | ---: | ---: |
+| Mixed lengths | 5 | 40 | 130 | 2,650 |
+| Primed shared prefix, block size 64 | 5 | 20 | 60 | 410 |
+| Short inputs in BF16 | 5 | 20 | 60 | 445 |
+| Boundary inputs, block size 32 | 5 | 20 | 70 | 1,580 |
+
+All 40 pairs matched their corresponding uninstrumented token sequences,
+covering 2,400 generated token positions across 200 requests. The eight
+archives passed `audit-run`. All 40 traces passed Rattle and AnTT prefix
+replay. These runs validate capture continuity without an independent
+scheduler plan. They cannot rule out an event missed by both views.
+Use the [worker capture](results/verification-3.md#check-the-worker-against-the-scheduler)
+when scheduler coverage matters.
+
+To repeat the measurements, run the variants separately on compatible
+hardware and attention backends.
 
 ```sh
 python examples/vllm_generate.py "$MODEL_DIR" --case mixed --out run-mixed

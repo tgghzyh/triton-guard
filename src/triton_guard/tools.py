@@ -20,16 +20,28 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import BinaryIO
 
+from . import __version__
 from .proof import _check_antt, _invoke
 from .proof_suite import _CONTROLS, _NUMERIC, _batches, _decision, _source
 
-_VERSION = "3.0.0"
+_VERSION = __version__
 _TARGET = "linux-x86_64"
 _ANTT_SHA256 = "e744ef00f5e4636d4618052cde94434d1ac89df1df5c78fa754c0e29a6ef7176"
-_REPLAY_SHA256 = "5c04e0f49db19fbd7018d08dc39a8c5ddc2f2bf1193d0cabef0b89f315475594"
+_REPLAY_SHA256 = "b08501707bf4de97b69987c7507f1d127c91b2e30e1b6006c1dd905e2ecf7575"
 _BASE = "https://github.com/tgghzyh/triton-guard/releases/download"
 _MAX_BYTES = 128 * 1024 * 1024
-_MISSING = "Run 'triton-guard tools install' first."
+
+
+def _stable() -> bool:
+    return re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", _VERSION) is not None
+
+
+def _install_command() -> str:
+    return "triton-guard tools install" + ("" if _stable() else " --from-dir DIR")
+
+
+def _missing() -> str:
+    return f"Run '{_install_command()}' first."
 
 
 @dataclass(frozen=True)
@@ -111,7 +123,7 @@ def _cache(create: bool) -> Iterator[Path]:
     try:
         lock = os.open(root, os.O_RDONLY | os.O_NOFOLLOW | os.O_DIRECTORY)
     except FileNotFoundError as error:
-        raise ValueError(_MISSING) from error
+        raise ValueError(_missing()) from error
     try:
         _private(os.fstat(lock))
         try:
@@ -121,7 +133,10 @@ def _cache(create: bool) -> Iterator[Path]:
             raise ValueError(
                 "Another verifier check or installation is running. Retry shortly."
             ) from error
-        yield root / f"tools-v{_VERSION}-{_TARGET}"
+        # Keep independently pinned builds apart even when testing two
+        # release candidates under the same package version.
+        pair = hashlib.sha256((_ANTT_SHA256 + _REPLAY_SHA256).encode()).hexdigest()
+        yield root / f"tools-v{_VERSION}-{_TARGET}-{pair[:16]}"
         if not os.path.samestat(os.fstat(lock), root.lstat()):
             raise ValueError("Verifier cache changed during validation")
     finally:
@@ -159,6 +174,11 @@ def _source_file(asset: str, from_dir: str | Path | None) -> Iterator[BinaryIO]:
         except FileNotFoundError as error:
             raise ValueError(f"Missing offline asset {path}") from error
         return
+    if not _stable():
+        raise ValueError(
+            f"Downloads are disabled for development build {_VERSION}. "
+            f"Use '{_install_command()}' with the matching offline tools."
+        )
     url = f"{_BASE}/v{_VERSION}/{asset}"
     try:
         with urllib.request.urlopen(url, timeout=60) as response:
@@ -182,7 +202,7 @@ def _copy(source: BinaryIO, out: BinaryIO, sha: str, label: str) -> None:
         out.write(block)
     if digest.hexdigest() != sha:
         raise ValueError(
-            f"SHA256 mismatch for {label}. Check the v{_VERSION} release files."
+            f"SHA256 mismatch for {label}. Check the v{_VERSION} tool files."
         )
     out.flush()
     if sys.platform == "linux":
@@ -199,7 +219,7 @@ def _snapshot(directory: Path) -> Iterator[Toolchain]:
     try:
         info = directory.lstat()
     except FileNotFoundError as error:
-        raise ValueError(_MISSING) from error
+        raise ValueError(_missing()) from error
     _private(info)
     assets = _assets()
     if {p.name for p in directory.iterdir()} != set(assets):
@@ -293,7 +313,7 @@ def _identity(target: Path) -> list[tuple[int, int, int]]:
 
 def _check(target: Path) -> Toolchain:
     if not os.path.lexists(target):
-        raise ValueError(_MISSING)
+        raise ValueError(_missing())
     _private(target.lstat())
     before = _identity(target)
     with _snapshot(target) as tools:
@@ -351,7 +371,7 @@ def register_tools(
     install.add_argument(
         "--from-dir",
         type=Path,
-        help="Read both release assets from DIR offline",
+        help="Read both pinned tools from DIR offline (required for new development installs)",
         metavar="DIR",
     )
     doctor = actions.add_parser(

@@ -10,10 +10,17 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 
-from . import ownership_model, prefix_model, speculation_model, ticket_model
+from . import (
+    ownership_model,
+    prefix_model,
+    scatter_model,
+    speculation_model,
+    ticket_model,
+)
 from ._binding import bind_calls, check_plan, write_slots
 from ._claim_binding import bind_claims
 from ._coverage_binding import bind_coverage
+from ._decisions import DECISIONS, WIDE_ARGS, WIDE_RESULTS
 from .certificates import _HEADER
 from .proof import _check_antt, _invoke, _json, _read
 from .repro import _recording_digest
@@ -24,12 +31,26 @@ MODELS = {
     "ownership": ownership_model.analyze,
     "speculation": speculation_model.analyze,
     "tickets": ticket_model.analyze,
+    "scatter": scatter_model.analyze,
 }
 
 _Call = tuple[str, tuple[int, ...], bool | int]
 # A known true and false control for every Boolean contract. A successful
 # trace alone cannot distinguish the correct driver from a constant answer.
 _CONTROLS: dict[str, tuple[tuple[int, ...], tuple[int, ...]]] = {
+    "attention_visible": ((4, 3, 2, 1), (4, 3, 1, 1)),
+    "memory_race": ((0, 4, 2, 6, 1, 0, 0, 0), (0, 4, 2, 6, 1, 0, 1, 0)),
+    "quorum": ((3, 2), (4, 2)),
+    "replica_ack": ((1, 1, 0, 1, 1, 1), (3, 2, 0, 1, 1, 1)),
+    "recover_tip": ((1, 1, 2, 2, 2), (1, 1, 2, 2, 1)),
+    "queue_head": ((1, 1, 2, 1), (1, 0, 2, 1)),
+    "kv_consume": ((6, 2, 2, 0), (6, 2, 1, 0)),
+    "kv_origin": ((5, 3, 2, 2), (5, 3, 2, 1)),
+    "kv_completion": ((9, 77, 77, 1, 1, 2, 2, 3, 3), (9, 77, 77, 1, 1, 2, 2, 3, 4)),
+    "sched_commit": ((1, 1, 5, 0, 2), (1, 1, 5, 1, 2)),
+    "kv_commit": ((1, 9, 1, 1, 0, 1, 1, 1, 0), (1, 9, 1, 1, 0, 0, 1, 1, 2)),
+    "sched_fence": ((1, 3, 0), (3, 3, 0)),
+    "capture_field": ((2, 2, 2), (2, 2, 1)),
     "joined": ((3, 3), (2, 1)),
     "lease_guard": ((1, 7, 8, 0, 0, 0), (1, 7, 8, 0, 1, 0)),
     "layout_inside": ((3, 2, 5, 12), (3, 2, 5, 11)),
@@ -41,6 +62,7 @@ _CONTROLS: dict[str, tuple[tuple[int, ...], tuple[int, ...]]] = {
     ),
     "page": ((3, 3, 4, 1), (3, 2, 4, 1)),
     "generation": ((8, 8), (7, 8)),
+    "overlap": ((8, 2, 5, 3), (8, 3, 4, 3)),
     "copy": ((1, 8, 2, 8, 8, 10), (1, 8, 2, 8, 7, 10)),
     "reference": ((1, 1, 1, 0, 1), (1, 1, 1, 1, 1)),
     "writable": ((2, 2, 1, 1, 0), (2, 2, 1, 1, 1)),
@@ -66,6 +88,24 @@ _CONTROLS: dict[str, tuple[tuple[int, ...], tuple[int, ...]]] = {
     ),
 }
 _NUMERIC: dict[str, tuple[tuple[tuple[int, ...], int], tuple[tuple[int, ...], int]]] = {
+    "sched_phase": (((2, 2), 1), ((2, 3), 4)),
+    "capture_position": (((0, 0, 0, 0, 1), 1), ((0, 0, 0, 1, 2), 0)),
+    "kv_epoch": (((7, 8, 1), 8), ((7, 6, 0), 0)),
+    "quant_bound": (((3, 4, 1, 2), 12), ((6, 8, 0, 0), 0)),
+    "queue_budget": (((3, 5, 1), 19), ((0, 1, 0), 1)),
+    "kv_visible": (((9, 7, 0, 0), 7), ((8, 7, 7, 0), 0)),
+    "kv_refs": (((5, 1, 1, 0), 2), ((7, 2, 1, 0), 2**32)),
+    "kv_pending": (((8, 0), 1), ((10, 1), 2)),
+    "scatter_route": (((1, 2, 4, 8, 3, 19), 0), ((1, 2, 4, 8, 3, 20), 4)),
+    "scatter_claim": (((0, 0, 7), 2**32 + 7), ((2**32 + 7, 1, 7), 2**64 - 1)),
+    "scatter_word": (
+        ((2**32 + 7, 3, 3, 0, 7, 9), 7),
+        ((2**32 + 7, 3, 4, 0, 7, 9), 2**32),
+    ),
+    "scatter_effect": (
+        ((2**32 + 7, 3, 3, 0, 7, 9, 7), 0),
+        ((0, 3, 3, 0, 0, 9, 7), 2),
+    ),
     "prefix_entry": (((1, 2), 2**32 + 2), ((0, 0), 0)),
     "prefix_chain": (
         ((2**32 + 2, 1, 1, 1, 3, 2, 2, 2, 4, 0, 0), 3 * 2**32 + 4),
@@ -127,44 +167,6 @@ _NUMERIC: dict[str, tuple[tuple[tuple[int, ...], int], tuple[tuple[int, ...], in
     ),
     "edge_issue": (((4, 2, 1, 1), 0), ((4, 2, 1, 2), 2)),
     "copy_issue": (((3, 3, 0, 7, 1, 7), 0), ((3, 2**32, 0, 7, 1, 6), 2)),
-}
-_WIDE_RESULTS = {
-    "prefix_entry",
-    "prefix_chain",
-    "round_chain",
-    "collective",
-    "flight",
-    "page_chain",
-    "ticket_span",
-    "layout_last_safe",
-    "slot",
-    "select",
-    "owner_stamp",
-    "owner_refs",
-    "hits",
-    "remaps",
-    "open_round",
-    "location",
-    "ticket_count",
-    "ticket_link",
-    "planned_row",
-}
-_WIDE_ARGS = {
-    "prefix_chain": (0,),
-    "round_chain": (0,),
-    "flight": (0,),
-    "page_chain": (0,),
-    "ticket_span": (0,),
-    "round_issue": (0,),
-    "copy_issue": (1,),
-    "layout_inside": (3,),
-    "layout_kind": (4,),
-    "copy": (5,),
-    "live_slot": (3,),
-    "commit": (10,),
-    "location": (3,),
-    "ordered": (0, 1),
-    "mapped": (9,),
 }
 _MAX_DISTINCT = 8192
 _BATCH = 128
@@ -232,7 +234,7 @@ class TraceVerification:
 def _decision(name: str, args: list[int], answer: int | bool) -> _Call:
     if name in _NUMERIC:
         arity = len(_NUMERIC[name][0][0])
-        bits = 64 if name in _WIDE_RESULTS else 32
+        bits = 64 if name in WIDE_RESULTS else 32
         if type(answer) is not int or not 0 <= answer < 1 << bits:
             raise ValueError(f"invalid {name} result, expected u{bits}")
     else:
@@ -242,9 +244,17 @@ def _decision(name: str, args: list[int], answer: int | bool) -> _Call:
     if len(args) != arity:
         raise ValueError(f"wrong number of arguments for {name}")
     for i, arg in enumerate(args):
-        bits = 64 if i in _WIDE_ARGS.get(name, ()) else 32
+        bits = 64 if i in WIDE_ARGS.get(name, ()) else 32
         if type(arg) is not int or not 0 <= arg < 1 << bits:
             raise ValueError(f"{name} argument {i} does not fit u{bits}")
+    try:
+        reference = DECISIONS[name](*args)
+    except ArithmeticError as exc:
+        raise ValueError(f"invalid arithmetic in {name}") from exc
+    if type(reference) is not type(answer) or reference != answer:
+        raise ValueError(
+            f"Python decision disagrees with Rattle translation for {name}"
+        )
     return name, tuple(args), answer
 
 
@@ -289,7 +299,7 @@ def _derive_trace(
         if len(calls) >= 65536:
             raise ValueError("too many events for one proof")
         previous, current = events[i - 1]["step"], events[i]["step"]
-        consecutive = model == "prefix"
+        consecutive = model in ("prefix", "scatter")
         if previous > current or (consecutive and previous + 1 != current):
             raise ValueError("inconsistent recorded step order")
         calls.append(

@@ -2045,3 +2045,720 @@ pub fn round_chain(
     }
     base + 4294967294
 }
+
+/// A masked source lane has no address. All-ones denotes the absence of
+/// an observed store. Lane offsets always lie within one cache slot.
+/// 0 match, 1 invalid slot, 2 unexpected, 3 missing, 4 wrong destination.
+#[total]
+pub fn scatter_route(
+    active: u32, slot: u32, slots: u32, width: u32, lane: u32, observed: u64
+) -> u32
+    requires { (active ≤ 1) × (lane < width) }
+    ensures {
+        (result ≤ 4) ×
+        (active ≡ 0 → observed ≡ 18446744073709551615 → result ≡ 0) ×
+        (active ≡ 0 → observed < 18446744073709551615 → result ≡ 2) ×
+        (active ≡ 1 → slots ≤ slot → result ≡ 1) ×
+        (active ≡ 1 → slot < slots → observed ≡ 18446744073709551615 → result ≡ 3) ×
+        (active ≡ 1 → slot < slots → observed < 18446744073709551615 →
+            (observed ≡ slot * width + lane → result ≡ 0) ×
+            (eqb observed (slot * width + lane) ≡ false → result ≡ 4)) ×
+        (result ≡ 0 →
+            (active ≡ 0 → observed ≡ 18446744073709551615) ×
+            (active ≡ 1 → (slot < slots) × (observed ≡ slot * width + lane) ×
+                (observed < 18446744073709551615)))
+    }
+{
+    if active == 0 {
+        if observed == 18446744073709551615 {
+            return 0;
+        }
+        return 2;
+    }
+    if slot >= slots {
+        return 1;
+    }
+    if observed == 18446744073709551615 {
+        return 3;
+    }
+    if physical_slot(slot, width, lane) != observed {
+        return 4;
+    }
+    0
+}
+
+/// Each destination begins unclaimed (0). Store the one-based source
+/// word index and all 32 payload bits together. Equal-value collisions
+/// are still collisions. All-ones is reserved for the rejected edge.
+#[total]
+pub fn scatter_claim(prior: u64, source: u32, value: u32) -> u64
+    requires { source < 4294967294 }
+    ensures {
+        (prior ≡ 0 →
+            (result ≡ (source + 1) * 4294967296 + value) ×
+            (0 < result) × (result < 18446744073709551615)) ×
+        (0 < prior → result ≡ 18446744073709551615) ×
+        (result < 18446744073709551615 → prior ≡ 0)
+    }
+{
+    if prior != 0 {
+        return 18446744073709551615;
+    }
+    ((source as u64) + 1) * 4294967296 + (value as u64)
+}
+
+/// Interpret a receipt at one physical word. Zero retains all old bits.
+/// A nonzero receipt must match its source lane, value and observed
+/// target. The sentinel 2^32 cannot be a valid cache word.
+#[total]
+pub fn scatter_word(
+    receipt: u64, address: u32, target: u32, source: u32, value: u32, before: u32
+) -> u64
+    requires { source < 4294967294 }
+    ensures {
+        (result ≤ 4294967296) ×
+        (receipt ≡ 0 → result ≡ before) ×
+        (0 < receipt → result < 4294967296 →
+            (address ≡ target) × (receipt ≡ (source + 1) * 4294967296 + value) ×
+            (result ≡ value)) ×
+        (address ≡ target → receipt ≡ (source + 1) * 4294967296 + value →
+            result ≡ value)
+    }
+{
+    if receipt == 0 {
+        return before as u64;
+    }
+    if address != target {
+        return 4294967296;
+    }
+    if receipt != scatter_claim(0, source, value) {
+        return 4294967296;
+    }
+    value as u64
+}
+
+/// Recompute the word and compare with the full synchronized readback.
+/// 0 agrees, 1 changed payload, 2 changed untouched word, 3 broken link.
+#[total]
+pub fn scatter_effect(
+    receipt: u64, address: u32, target: u32, source: u32, value: u32,
+    before: u32, observed: u32
+) -> u32
+    requires { source < 4294967294 }
+    ensures {
+        (result ≤ 3) ×
+        (result ≡ 0 →
+            (receipt ≡ 0 → observed ≡ before) ×
+            (0 < receipt → (address ≡ target) ×
+                (receipt ≡ (source + 1) * 4294967296 + value) × (observed ≡ value))) ×
+        (receipt ≡ 0 →
+            (observed ≡ before → result ≡ 0) ×
+            (eqb observed before ≡ false → result ≡ 2)) ×
+        (address ≡ target → receipt ≡ (source + 1) * 4294967296 + value →
+            (observed ≡ value → result ≡ 0) ×
+            (eqb observed value ≡ false → result ≡ 1)) ×
+        (0 < receipt → eqb address target ≡ false → result ≡ 3) ×
+        (0 < receipt → eqb receipt ((source + 1) * 4294967296 + value) ≡ false →
+            result ≡ 3)
+    }
+{
+    let expected = scatter_word(receipt, address, target, source, value, before);
+    if expected == 4294967296 {
+        return 3;
+    }
+    if expected == observed as u64 {
+        return 0;
+    }
+    if receipt == 0 {
+        return 2;
+    }
+    1
+}
+
+/// The scheduler lifecycle is independent of physical slot ownership.
+/// 0 unseen, 1 running, 2 preempted, 3 retired. Invalid edge returns 4.
+/// Actions 0..3 are start, preempt, resume, finish. Later actions access KV.
+#[total]
+pub fn sched_phase(phase: u32, op: u32) -> u32
+    requires { (phase ≤ 3) × (op ≤ 10) }
+    ensures {
+        (result ≤ 4) ×
+        (op ≡ 0 → (phase ≡ 0 → result ≡ 1) × (0 < phase → result ≡ 4)) ×
+        (op ≡ 1 → (phase ≡ 1 → result ≡ 2) × (result < 4 → phase ≡ 1)) ×
+        (op ≡ 2 → (phase ≡ 2 → result ≡ 1) × (result < 4 → phase ≡ 2)) ×
+        (op ≡ 3 → (phase ≡ 1 → result ≡ 3) × (result < 4 → phase ≡ 1)) ×
+        (3 < op → (phase ≡ 1 → result ≡ 1) × (result < 4 → phase ≡ 1)) ×
+        (phase ≡ 3 → result ≡ 4) ×
+        (phase ≡ 2 → result < 4 → op ≡ 2)
+    }
+{
+    if op == 0 {
+        if phase == 0 {
+            return 1;
+        }
+        return 4;
+    }
+    if op == 2 {
+        if phase == 2 {
+            return 1;
+        }
+        return 4;
+    }
+    if phase != 1 {
+        return 4;
+    }
+    if op == 1 {
+        return 2;
+    }
+    if op == 3 {
+        return 3;
+    }
+    1
+}
+
+/// No pending work crosses a scheduler boundary. A preempted request may
+/// retain pages. A fresh or finished request cannot have any pages.
+#[total]
+pub fn sched_fence(op: u32, held: u32, pending: u32) -> bool
+    requires { op ≤ 3 }
+    ensures {
+        (result ≡ true → pending ≡ 0) ×
+        (result ≡ true → 0 < held → (0 < op) × (op < 3)) ×
+        (pending ≡ 0 → held ≡ 0 → result ≡ true) ×
+        (pending ≡ 0 → 0 < op → op < 3 → result ≡ true)
+    }
+{
+    if pending != 0 {
+        return false;
+    }
+    if held == 0 {
+        return true;
+    }
+    if op == 0 {
+        return false;
+    }
+    op < 3
+}
+
+/// A receipt binds three independently provided ordinals to the consumed
+/// prefix. Zero denotes failure, including the first event after the seal.
+#[total]
+pub fn capture_position(cursor: u32, planned: u32, recorded: u32, observed: u32, sealed: u32) -> u32
+    ensures {
+        (0 < result → (cursor < sealed) × (planned ≡ cursor) ×
+            (recorded ≡ cursor) × (observed ≡ cursor) × (result ≡ cursor + 1)) ×
+        (cursor < sealed → planned ≡ cursor → recorded ≡ cursor → observed ≡ cursor →
+            result ≡ cursor + 1) ×
+        (result ≤ sealed)
+    }
+{
+    if cursor >= sealed {
+        return 0;
+    }
+    if planned != cursor {
+        return 0;
+    }
+    if recorded != cursor {
+        return 0;
+    }
+    if observed != cursor {
+        return 0;
+    }
+    cursor + 1
+}
+
+/// Numeric fields are compared exactly, including the physical block and
+/// generation. There is no truncated fingerprint of a whole event.
+#[total]
+pub fn capture_field(planned: u32, recorded: u32, observed: u32) -> bool
+    ensures {
+        (result ≡ true → (planned ≡ recorded) × (recorded ≡ observed)) ×
+        (planned ≡ recorded → recorded ≡ observed → result ≡ true)
+    }
+{
+    if planned != recorded {
+        return false;
+    }
+    observed == recorded
+}
+
+/// A reused physical block advances by exactly one. Zero is never a live
+/// generation and incrementing the last representable epoch must fail.
+#[total]
+pub fn kv_epoch(previous: u32, tag: u32, fresh: u32) -> u32
+    requires { fresh ≤ 1 }
+    ensures {
+        (0 < result → (result ≡ tag) × (tag ≡ previous + fresh)) ×
+        (0 < tag → tag ≡ previous + fresh → result ≡ tag) ×
+        (previous ≡ 4294967295 → fresh ≡ 1 → result ≡ 0)
+    }
+{
+    if (previous as u64) + (fresh as u64) != tag as u64 {
+        return 0;
+    }
+    tag
+}
+
+/// Ownership edge. Actions 4 allocate, 5 share, 6 read, 7 write,
+/// 8 issue, 9 complete and 10 release. Membership is checked separately
+/// from pending writes. The rejected reference count is 2^32.
+#[total]
+pub fn kv_refs(op: u32, refs: u32, member: u32, peer: u32) -> u64
+    requires { (4 ≤ op) × (op ≤ 10) × (member ≤ 1) × (peer ≤ 1) }
+    ensures {
+        (result ≤ 4294967296) ×
+        (result < 4294967296 →
+            (op ≡ 4 → (refs ≡ 0) × (member ≡ 0) × (result ≡ 1)) ×
+            (4 < op → (0 < refs) × (member ≡ 1)) ×
+            (op ≡ 5 → (peer ≡ 0) × (result ≡ refs + 1)) ×
+            (5 < op → op < 10 → result ≡ refs) ×
+            (6 < op → op < 10 → refs ≡ 1) ×
+            (op ≡ 10 → result + 1 ≡ refs)) ×
+        (op ≡ 4 → refs ≡ 0 → member ≡ 0 → result ≡ 1) ×
+        (0 < refs → member ≡ 1 →
+            (op ≡ 5 → peer ≡ 0 → result ≡ refs + 1) ×
+            (op ≡ 6 → result ≡ refs) ×
+            (refs ≡ 1 → 6 < op → op < 10 → result ≡ 1) ×
+            (op ≡ 10 → result + 1 ≡ refs))
+    }
+{
+    if op == 4 {
+        if refs != 0 {
+            return 4294967296;
+        }
+        if member != 0 {
+            return 4294967296;
+        }
+        return 1;
+    }
+    if refs == 0 {
+        return 4294967296;
+    }
+    if member == 0 {
+        return 4294967296;
+    }
+    if op == 5 {
+        if peer != 0 {
+            return 4294967296;
+        }
+        return (refs as u64) + 1;
+    }
+    if op == 10 {
+        return (refs as u64) - 1;
+    }
+    if op == 6 {
+        return refs as u64;
+    }
+    if refs != 1 {
+        return 4294967296;
+    }
+    1
+}
+
+/// An issued write pins a block until the matching completion. In
+/// particular another reader, release or new writer cannot pass it.
+#[total]
+pub fn kv_pending(op: u32, pending: u32) -> u32
+    requires { (4 ≤ op) × (op ≤ 10) × (pending ≤ 1) }
+    ensures {
+        (result ≤ 2) ×
+        (pending ≡ 1 → result < 2 → (op ≡ 9) × (result ≡ 0)) ×
+        (op ≡ 9 → (pending ≡ 1 → result ≡ 0) × (pending ≡ 0 → result ≡ 2)) ×
+        (op ≡ 8 → pending ≡ 0 → result ≡ 1) ×
+        (op < 8 → pending ≡ 0 → result ≡ 0) ×
+        (9 < op → pending ≡ 0 → result ≡ 0)
+    }
+{
+    if op == 9 {
+        if pending == 1 {
+            return 0;
+        }
+        return 2;
+    }
+    if pending == 1 {
+        return 2;
+    }
+    if op == 8 {
+        return 1;
+    }
+    0
+}
+
+/// Admit a control event only when the lifecycle and resource fence agree
+/// with the recorded successor. 4 cannot be supplied as a successful state.
+#[total]
+pub fn sched_commit(phase: u32, op: u32, held: u32, pending: u32, observed: u32) -> bool
+    requires { (phase ≤ 3) × (op ≤ 3) }
+    ensures {
+        (result ≡ true →
+            (observed < 4) × (pending ≡ 0) ×
+            (op ≡ 0 → (phase ≡ 0) × (held ≡ 0) × (observed ≡ 1)) ×
+            (op ≡ 1 → (phase ≡ 1) × (observed ≡ 2)) ×
+            (op ≡ 2 → (phase ≡ 2) × (observed ≡ 1)) ×
+            (op ≡ 3 → (phase ≡ 1) × (held ≡ 0) × (observed ≡ 3))) ×
+        (pending ≡ 0 →
+            (op ≡ 0 → phase ≡ 0 → held ≡ 0 → observed ≡ 1 → result ≡ true) ×
+            (op ≡ 1 → phase ≡ 1 → observed ≡ 2 → result ≡ true) ×
+            (op ≡ 2 → phase ≡ 2 → observed ≡ 1 → result ≡ true) ×
+            (op ≡ 3 → phase ≡ 1 → held ≡ 0 → observed ≡ 3 → result ≡ true))
+    }
+{
+    let next = sched_phase(phase, op);
+    if next == 4 {
+        return false;
+    }
+    if next != observed {
+        return false;
+    }
+    sched_fence(op, held, pending)
+}
+
+/// Compose the lifecycle, reference-count and asynchronous transition
+/// contracts. A waiting writer can only be acknowledged by a running sole
+/// owner. An idle shared block can be read but cannot begin another write.
+#[total]
+pub fn kv_commit(
+    phase: u32, op: u32, refs: u32, member: u32, peer: u32, pending: u32,
+    after_phase: u32, after_refs: u32, after_pending: u32
+) -> bool
+    requires {
+        (phase ≤ 3) × (4 ≤ op) × (op ≤ 10) ×
+        (member ≤ 1) × (peer ≤ 1) × (pending ≤ 1)
+    }
+    ensures {
+        (result ≡ true →
+            (phase ≡ 1) × (after_phase ≡ 1) × (after_pending ≤ 1) ×
+            (op ≡ 4 → (refs ≡ 0) × (member ≡ 0) × (after_refs ≡ 1)) ×
+            (4 < op → (member ≡ 1) × (0 < refs)) ×
+            (op ≡ 5 → (peer ≡ 0) × (after_refs ≡ refs + 1)) ×
+            (op ≡ 6 → after_refs ≡ refs) ×
+            (6 < op → op < 10 → (refs ≡ 1) × (after_refs ≡ 1)) ×
+            (op ≡ 10 → after_refs + 1 ≡ refs) ×
+            (pending ≡ 1 → (op ≡ 9) × (after_pending ≡ 0) × (refs ≡ 1)) ×
+            (op ≡ 9 → pending ≡ 1) ×
+            (op ≡ 8 → after_pending ≡ 1) ×
+            (after_pending ≡ 1 → op ≡ 8)) ×
+        (phase ≡ 1 → after_phase ≡ 1 → member ≡ 1 → refs ≡ 1 → after_refs ≡ 1 →
+            (op ≡ 8 → pending ≡ 0 → after_pending ≡ 1 → result ≡ true) ×
+            (op ≡ 9 → pending ≡ 1 → after_pending ≡ 0 → result ≡ true))
+    }
+{
+    let next = sched_phase(phase, op);
+    if next == 4 {
+        return false;
+    }
+    if next != after_phase {
+        return false;
+    }
+    let count = kv_refs(op, refs, member, peer);
+    if count != after_refs as u64 {
+        return false;
+    }
+    let remaining = kv_pending(op, pending);
+    if remaining == 2 {
+        return false;
+    }
+    remaining == after_pending
+}
+
+/// The same transition updates a page's visible generation and its latest
+/// producer timestamp (one-based). No allocation inherits old data.
+#[total]
+pub fn kv_visible(op: u32, generation: u32, published: u32, last: u32) -> u32
+    requires { (4 ≤ op) × (op ≤ 10) × (0 < generation) × (last ≤ 1) }
+    ensures {
+        (op ≡ 4 → result ≡ 0) ×
+        (op ≡ 8 → result ≡ 0) ×
+        (op ≡ 10 → last ≡ 1 → result ≡ 0) ×
+        (op ≡ 7 → result ≡ generation) ×
+        (op ≡ 9 → result ≡ generation) ×
+        (op ≡ 10 → last ≡ 0 → result ≡ published) ×
+        (4 < op → op < 7 → result ≡ published)
+    }
+{
+    if op == 4 {
+        return 0;
+    }
+    if op == 8 {
+        return 0;
+    }
+    if op == 10 {
+        if last == 1 {
+            return 0;
+        }
+    }
+    if op == 7 {
+        return generation;
+    }
+    if op == 9 {
+        return generation;
+    }
+    published
+}
+
+/// A read or share consumes a published, quiescent generation. Other
+/// actions use the lifecycle, ownership and completion guards instead.
+#[total]
+pub fn kv_consume(op: u32, generation: u32, published: u32, pending: u32) -> bool
+    requires { (4 ≤ op) × (op ≤ 10) × (pending ≤ 1) }
+    ensures {
+        (4 < op → op < 7 →
+            (result ≡ true → (0 < generation) × (generation ≡ published) × (pending ≡ 0)) ×
+            (0 < generation → generation ≡ published → pending ≡ 0 → result ≡ true)) ×
+        (op ≡ 4 → result ≡ true) ×
+        (6 < op → result ≡ true)
+    }
+{
+    if op == 4 {
+        return true;
+    }
+    if op > 6 {
+        return true;
+    }
+    if pending != 0 {
+        return false;
+    }
+    if generation == 0 {
+        return false;
+    }
+    generation == published
+}
+
+/// Compare a backwards search for the source with the forward publication
+/// clock. Source zero denotes absence, so source 1 refers to event zero.
+#[total]
+pub fn kv_origin(op: u32, seq: u32, prior: u32, source: u32) -> bool
+    requires { (4 ≤ op) × (op ≤ 10) }
+    ensures {
+        (4 < op → op < 7 →
+            (result ≡ true → (0 < source) × (source ≤ seq) × (source ≡ prior)) ×
+            (0 < prior → prior ≤ seq → source ≡ prior → result ≡ true)) ×
+        (op ≡ 4 → (result ≡ true → source ≡ 0) × (source ≡ 0 → result ≡ true)) ×
+        (6 < op → (result ≡ true → source ≡ 0) × (source ≡ 0 → result ≡ true))
+    }
+{
+    if op == 4 {
+        return source == 0;
+    }
+    if op > 6 {
+        return source == 0;
+    }
+    if prior == 0 {
+        return false;
+    }
+    if prior > seq {
+        return false;
+    }
+    source == prior
+}
+
+/// The ticket ID alone is insufficient. Bind the completion to every
+/// component of its issuance before a new value becomes visible.
+#[total]
+pub fn kv_completion(
+    op: u32, pending: u32, observed: u32, actor: u32, issuer: u32,
+    block: u32, issued_block: u32, tag: u32, issued_tag: u32
+) -> bool
+    requires { (4 ≤ op) × (op ≤ 10) }
+    ensures {
+        (op ≡ 9 →
+            (result ≡ true → (0 < pending) × (pending ≡ observed) ×
+                (actor ≡ issuer) × (block ≡ issued_block) × (tag ≡ issued_tag)) ×
+            (0 < pending → pending ≡ observed → actor ≡ issuer →
+                block ≡ issued_block → tag ≡ issued_tag → result ≡ true)) ×
+        (op ≡ 8 →
+            (result ≡ true → (pending ≡ 0) × (0 < observed)) ×
+            (pending ≡ 0 → 0 < observed → result ≡ true)) ×
+        (op < 8 →
+            (result ≡ true → (pending ≡ 0) × (observed ≡ 0)) ×
+            (pending ≡ 0 → observed ≡ 0 → result ≡ true)) ×
+        (op ≡ 10 →
+            (result ≡ true → (pending ≡ 0) × (observed ≡ 0)) ×
+            (pending ≡ 0 → observed ≡ 0 → result ≡ true))
+    }
+{
+    if op == 9 {
+        if pending == 0 {
+            return false;
+        }
+        if pending != observed {
+            return false;
+        }
+        if actor != issuer {
+            return false;
+        }
+        if block != issued_block {
+            return false;
+        }
+        return tag == issued_tag;
+    }
+    if pending != 0 {
+        return false;
+    }
+    if op == 8 {
+        return observed != 0;
+    }
+    observed == 0
+}
+
+/// Causal attention, optionally clipped to the latest window positions.
+/// valid is supplied by the padding mask and zero window means no clipping.
+#[total]
+pub fn attention_visible(q: u32, k: u32, window: u32, valid: u32) -> bool
+    requires { valid ≤ 1 }
+    ensures {
+        (result ≡ true → (valid ≡ 1) × (k ≤ q) × (0 < window → q < k + window)) ×
+        (valid ≡ 1 → k ≤ q → window ≡ 0 → result ≡ true) ×
+        (valid ≡ 1 → k ≤ q → q < k + window → result ≡ true)
+    }
+{
+    if valid == 0 {
+        return false;
+    }
+    if k > q {
+        return false;
+    }
+    if window == 0 {
+        return true;
+    }
+    q - k < window
+}
+
+/// Two accesses in one address space. The client computes happens-before
+/// in both directions from stream order, fences and event edges.
+#[total]
+pub fn memory_race(
+    a_start: u32, a_end: u32, b_start: u32, b_end: u32,
+    write_a: u32, write_b: u32, ab: u32, ba: u32
+) -> bool
+    requires {
+        (a_start < a_end) × (b_start < b_end) × (write_a ≤ 1) × (write_b ≤ 1) ×
+        (ab ≤ 1) × (ba ≤ 1)
+    }
+    ensures {
+        (result ≡ true →
+            (a_start < b_end) × (b_start < a_end) × (0 < write_a + write_b) ×
+            (ab ≡ 0) × (ba ≡ 0)) ×
+        (a_start < b_end → b_start < a_end → 0 < write_a + write_b →
+            ab ≡ 0 → ba ≡ 0 → result ≡ true)
+    }
+{
+    if a_start >= b_end {
+        return false;
+    }
+    if b_start >= a_end {
+        return false;
+    }
+    if ab != 0 {
+        return false;
+    }
+    if ba != 0 {
+        return false;
+    }
+    write_a + write_b > 0
+}
+
+/// Upper bound contributed by one perturbed product in integer grid units.
+#[total]
+pub fn quant_bound(a: u32, b: u32, da: u32, db: u32) -> u64
+    requires {
+        (a < 1073741824) × (b < 1073741824) × (da < 1073741824) × (db < 1073741824) ×
+        (a * db + b * da + da * db < 18446744073709551616)
+    }
+    ensures { result ≡ a * db + b * da + da * db }
+{
+    wide_product(a, db) + wide_product(b, da) + wide_product(da, db)
+}
+
+/// Every voter is counted at most once, including the current leader.
+/// Splitting n into votes and nonvotes avoids overflowing 2 * votes.
+#[total]
+pub fn quorum(members: u32, votes: u32) -> bool
+    ensures {
+        (result ≡ true → (votes ≤ members) × (members < votes + votes)) ×
+        (votes ≤ members → members < votes + votes → result ≡ true)
+    }
+{
+    if votes > members {
+        return false;
+    }
+    members - votes < votes
+}
+
+/// An acknowledgement must belong to a live member in the active term
+/// and identify the exact next log entry. The client compares payloads.
+#[total]
+pub fn replica_ack(term: u32, incoming: u32, base: u32, index: u32, live: u32, matches: u32) -> bool
+    requires { (live ≤ 1) × (matches ≤ 1) }
+    ensures {
+        (result ≡ true → (0 < term) × (term ≡ incoming) × (index ≡ base + 1) ×
+            (live ≡ 1) × (matches ≡ 1)) ×
+        (0 < term → term ≡ incoming → index ≡ base + 1 → live ≡ 1 → matches ≡ 1 → result ≡ true)
+    }
+{
+    if term == 0 {
+        return false;
+    }
+    if incoming != term {
+        return false;
+    }
+    if live == 0 {
+        return false;
+    }
+    if matches == 0 {
+        return false;
+    }
+    (base as u64) + 1 == index as u64
+}
+
+/// A rejoining replica has to install the certified tip, not just any
+/// internally consistent prefix. Term and length equality are insufficient
+/// without the independent entry-by-entry comparison.
+#[total]
+pub fn recover_tip(term: u32, incoming: u32, tip: u32, length: u32, common: u32) -> bool
+    ensures {
+        (result ≡ true → (0 < term) × (term ≡ incoming) × (length ≡ tip) × (common ≡ tip)) ×
+        (0 < term → term ≡ incoming → length ≡ tip → common ≡ tip → result ≡ true)
+    }
+{
+    if term == 0 {
+        return false;
+    }
+    if term != incoming {
+        return false;
+    }
+    if length != tip {
+        return false;
+    }
+    common == tip
+}
+
+/// Waiting budget for a request behind ahead tokens in a FIFO queue.
+/// A nonempty queue may idle for at most period - 1 consecutive ticks.
+#[total]
+pub fn queue_budget(ahead: u32, period: u32, age: u32) -> u64
+    requires { (age < period) × (ahead < 4294967295) }
+    ensures {
+        (result + age ≡ (ahead + 1) * period) × (0 < result)
+    }
+{
+    wide_product(ahead + 1, period) - (age as u64)
+}
+
+/// Dequeue the oldest request or consume one idle tick. New arrivals
+/// join the tail and do not reset the idle counter for old requests.
+#[total]
+pub fn queue_head(oldest: u32, selected: u32, period: u32, age: u32) -> bool
+    requires { (0 < oldest) × (age < period) }
+    ensures {
+        (result ≡ true → (0 < selected → selected ≡ oldest) ×
+            (selected ≡ 0 → age + 1 < period)) ×
+        (selected ≡ oldest → result ≡ true) ×
+        (selected ≡ 0 → age + 1 < period → result ≡ true)
+    }
+{
+    if selected == 0 {
+        return age + 1 < period;
+    }
+    selected == oldest
+}

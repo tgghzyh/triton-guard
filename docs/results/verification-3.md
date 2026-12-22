@@ -144,6 +144,7 @@ the pinned [state-update kernel](https://github.com/sgl-project/sglang/blob/c0bd
 and PyTorch copies. The fresh and stale sources both targeted slot 10.
 Their continuations were 52 and 20, matching the CPU observations.
 The full SGLang server and optional fused scatter were outside these runs.
+The [3.1 verification record](extended.md) covers both on two GPU families.
 
 The [NCCL example](../../examples/capture_collectives.py) ran separately
 on each server, using two A10s, four RTX 3080s and a mixed six-device

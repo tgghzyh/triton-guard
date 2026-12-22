@@ -7,7 +7,13 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
-from . import _ownership_binding, _prefix_binding, _speculation_binding, _ticket_binding
+from . import (
+    _ownership_binding,
+    _prefix_binding,
+    _scatter_binding,
+    _speculation_binding,
+    _ticket_binding,
+)
 from .proof import _json
 from .trace import read_events
 
@@ -18,6 +24,7 @@ _BINDERS = {
     "ownership": _ownership_binding.bind,
     "speculation": _speculation_binding.bind,
     "tickets": _ticket_binding.bind,
+    "scatter": _scatter_binding.bind,
 }
 
 
@@ -70,6 +77,9 @@ def write_slots(events: list[_Record]) -> Iterator[tuple[list[int], int]]:
 
 def _projection(model: str, event: _Record) -> tuple[_Record, int]:
     """Keep scheduler facts separate from the observations under test."""
+    if model == "scatter":
+        fields = ("step", "num_blocks", "block_size", "width", "slot_mapping")
+        return {k: event[k] for k in fields}, len(event["addresses"])
     if model == "prefix":
         keys = (
             "step",
@@ -102,6 +112,8 @@ def _projection(model: str, event: _Record) -> tuple[_Record, int]:
 
 
 def _planned_width(model: str, row: _Record) -> int:
+    if model == "scatter":
+        return len(row["slot_mapping"]) * int(row["width"])
     if model == "prefix":
         return sum(row["lengths"]) - sum(row["prefix_lengths"])
     if model in ("ownership", "tickets"):

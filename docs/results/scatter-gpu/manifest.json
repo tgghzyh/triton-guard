@@ -1,0 +1,49 @@
+{
+  "model": "scatter",
+  "cases": [
+    {
+      "id": "triton-6-ok",
+      "gpu": "NVIDIA GeForce RTX 3080",
+      "launches": 3,
+      "expect": "ok",
+      "step": null,
+      "trace": "triton-6-ok/trace.jsonl",
+      "trace_sha256": "cc68c1d3cd0a705ca4cfca60a7bdb9ce1ff181bdce49c2a9f372eeedc845020e",
+      "plan": "triton-6-ok/plan.jsonl",
+      "plan_sha256": "adfc1b22f84c3242b0de47b29d374250808129a750b92916f8acf567da9a6357"
+    },
+    {
+      "id": "triton-6-wrong-address",
+      "gpu": "NVIDIA GeForce RTX 3080",
+      "launches": 3,
+      "expect": "wrong_address",
+      "step": 1,
+      "trace": "triton-6-wrong-address/trace.jsonl",
+      "trace_sha256": "94e2efa228674236df94f3dd3551aa219b8a6693759f63a42c20e723285af288",
+      "plan": "triton-6-wrong-address/plan.jsonl",
+      "plan_sha256": "adfc1b22f84c3242b0de47b29d374250808129a750b92916f8acf567da9a6357"
+    },
+    {
+      "id": "vllm-fp16",
+      "gpu": "NVIDIA A10",
+      "launches": 2,
+      "expect": "ok",
+      "step": null,
+      "trace": "vllm-fp16/trace.jsonl",
+      "trace_sha256": "5eb99ce233218bc44a2d6fdcfa87a2b2d67daf243ffe6623e259e8d6ee2f304a",
+      "plan": "vllm-fp16/plan.jsonl",
+      "plan_sha256": "ae51f18d20c2bc923d2367d2d86d667b1907f516dea995f0edabd95699f877fd"
+    },
+    {
+      "id": "vllm-bf16",
+      "gpu": "NVIDIA GeForce RTX 3080",
+      "launches": 2,
+      "expect": "ok",
+      "step": null,
+      "trace": "vllm-bf16/trace.jsonl",
+      "trace_sha256": "29fa075f3cc1bc8ae4d0c4bf6cf77556adb6ef3d511eef52eba6fdd305349510",
+      "plan": "vllm-bf16/plan.jsonl",
+      "plan_sha256": "ae51f18d20c2bc923d2367d2d86d667b1907f516dea995f0edabd95699f877fd"
+    }
+  ]
+}

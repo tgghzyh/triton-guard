@@ -1,0 +1,2 @@
+{"input_ids":[11,24,37,88],"rid":"39ef038a3289442905c5247e8d81ea1d-0","sampling_params":{"ignore_eos":true,"max_new_tokens":4,"temperature":0},"stream":false}
+{"input_ids":[12,25,38,89,45,63,77],"rid":"39ef038a3289442905c5247e8d81ea1d-1","sampling_params":{"ignore_eos":true,"max_new_tokens":4,"temperature":0},"stream":false}

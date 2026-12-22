@@ -11,6 +11,15 @@ scheduling, speculative decoding and asynchronous collectives. Capture a short
 history, replay it on a CPU and turn the first conflicting step into a regression
 test that a reviewer can run without your model or GPU.
 
+[3.1 verification results](docs/results/extended.md) include a two-host,
+12-GPU run. On a CPU you can [locate a redirected write](docs/results/scatter-gpu/README.md)
+or [replay 21 real SGLang slot reuses](docs/results/sglang-gpu/README.md).
+The 3.1 wheel includes these recordings. Run
+`triton-guard replay-gpu triton-6-wrong-address` on a CPU or use
+`triton-guard replay-gpu sglang-reuse --all-layers` with the
+[matching proof tools](docs/tools.md#development-builds).
+The quick start below uses the stable release.
+
 ## Quick start
 
 Use Python 3.10+ in a virtual environment and a fresh working directory.
@@ -18,7 +27,7 @@ This first example is bundled with the package. No GPU, model download
 or external proof tool is required.
 
 ```sh
-python -m pip install triton-guard==3.0.0
+python -m pip install triton-guard==3.1.0
 triton-guard minimize --continuity --out resumed
 triton-guard verify resumed
 ```
@@ -114,12 +123,57 @@ triton-guard verify-trace generation/trace.jsonl --model prefix \
   --coverage generation/scheduler.jsonl --require-coverage --json
 ```
 
+### Choose the invariant you need
+
+Run any of these examples with Python alone. Append `--require-formal`
+after [installing the tools](docs/tools.md) to require both checkers.
+
+| Command | Question |
+| --- | --- |
+| [`triton-guard memory --example`](docs/memory.md) | Which overlapping accesses lack a synchronization edge? Did a read see the last visible writer? |
+| [`triton-guard attention --example`](docs/attention.md) | Did changing the rotary layout, window or padding change the expected output? |
+| [`triton-guard quantization --example`](docs/quantization.md) | How much error can FP8 or INT4 introduce by this point in the dot product? |
+| [`triton-guard recovery --example`](docs/recovery.md) | Did an old leader or a delayed acknowledgement affect a repaired replica? |
+| [`triton-guard progress --example`](docs/progress.md) | Did each FIFO ticket meet its service deadline? |
+
+[Evidence and assumptions](docs/assurance.md) separate theorems, runtime
+checks and measurements. The verifier compares Python decisions with a
+translation of the Rattle functions and can independently replay them
+through the compiled driver.
+
+### Framework and workload checks
+
+| What changed? | What to record |
+| --- | --- |
+| A store might target the wrong slot or change another word. | [Record the actual addresses](docs/scatter-model.md) or [read back vLLM’s cache](docs/vllm-scatter-capture.md). |
+| A request might inherit a previous owner's KV slot. | [Run SGLang with `--reuse`](docs/sglang-service.md#exercise-real-slot-reuse) to check the new generation, prefix and per-layer addresses. |
+| A distributed asynchronous SUM might reuse a buffer too early. | [Capture both hosts](docs/multinode.md) to check every rank’s schedule and the result values. |
+| A suspended request or a pending write might lose its page. | [Replay a three-request schedule](docs/schedule.md) with `triton-guard schedule --example`. |
+| A rank may read a stale KV value after a broadcast. | [Check a distributed KV recording](docs/distributed-kv.md) with independent rank receipts. |
+| An engine upgrade might change selected-token probabilities. | [Compare vLLM and SGLang with FP32 recomputation](docs/numerics.md). |
+
+Run `triton-guard compatibility` to see which [recorded environments](docs/compatibility-matrix.md)
+match your installation. Once a trace fails, [reduce it](docs/diagnose.md)
+and open the resulting `index.html` offline.
+
+Two short replays work without a GPU or model download. Use the 3.1
+wheel and the [matching tools](docs/tools.md#development-builds).
+
+```sh
+triton-guard schedule --example --require-formal --json
+triton-guard numerics example --require-formal --json
+```
+
+The first reports the producing write behind each read or share. The second
+compares eight selected tokens and their log probabilities per engine across three A10 runs.
+
 ## What Rattle proves
 
 1. **Source contracts.** The [Rattle library](rattle/README.md) specifies
    address and state transitions. The [3.0 source check](docs/results/verification-3.md)
    proved 71 contracts and rejected one deliberately incorrect implementation
-   of each. [AnTT](rattle/theory/README.md) checks the induction arguments.
+   of each. The [3.1 suite](docs/results/extended.md) checks [96 contracts](docs/contract-inventory.md).
+   [AnTT](rattle/theory/README.md) checks the induction arguments.
 2. **One recorded execution.** Python reconstructs the events. An independent
    reader checks their binding to the recorded inputs. The compiled Rattle
    driver replays the decisions and AnTT checks the arithmetic obligations.

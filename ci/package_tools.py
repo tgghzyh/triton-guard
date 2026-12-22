@@ -18,7 +18,7 @@ import tomllib
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from triton_guard.tools import _VERSION, _assets, _publish  # noqa: E402
+from triton_guard.tools import _VERSION, _assets, _publish, _stable  # noqa: E402
 
 PIN = "3237c1496bb7566637d2bacf51c67d8c984d4e56"
 STD = "d4a2894d7a6b8728c504edbbb3d55e5fa04cb3f2a9984940cf0185d61104166d"
@@ -97,9 +97,10 @@ def notices(repo: Path, crates: Path, rust_std: Path) -> bytes:
             continue
         archive = crates / f"{package['name']}-{package['version']}.crate"
         sections.update(archive_notices(archive, package["checksum"]))
+    source = f"tree/v{_VERSION}" if _stable() else ""
     header = (
         f"Triton Guard v{_VERSION} Linux x86_64 verification tools\n"
-        f"https://github.com/tgghzyh/triton-guard/tree/v{_VERSION}\n"
+        f"https://github.com/tgghzyh/triton-guard/{source}\n"
         f"https://github.com/anthropics/rattle/tree/{PIN}\n"
         "AnTT and the Rattle standard library come from this upstream revision.\n"
         "The replay executable also contains Triton Guard's contracts and driver.\n"

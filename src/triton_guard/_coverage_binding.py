@@ -15,6 +15,7 @@ _Record = dict[str, Any]
 _Call = tuple[str, tuple[int, ...], int | bool]
 _SNAPSHOTS = ("before", "retained", "copied")
 _OBSERVED = {
+    "scatter": ("source", "before", "after", "addresses"),
     "prefix": ("version", "block_table", "slot_mapping"),
     "ownership": _SNAPSHOTS,
     "tickets": _SNAPSHOTS,
@@ -71,6 +72,14 @@ def _writes(event: _Record, cursor: _Cursor) -> None:
 
 def _width(model: str, event: _Record, aliases: dict[str, int], cursor: _Cursor) -> int:
     """Bind the width after exact agreement on every scheduler field."""
+    if model == "scatter":
+        lanes = len(event["source"])
+        if (
+            lanes != len(event["addresses"])
+            or lanes != len(event["slot_mapping"]) * event["width"]
+        ):
+            raise ValueError("scatter coverage needs every source and address lane")
+        return lanes
     if model == "prefix":
         offset = 0
         for alias, start, stop in zip(
@@ -121,7 +130,7 @@ def bind_coverage(
     if model not in _OBSERVED or not events or max(len(events), len(calls)) > 65536:
         raise ValueError("invalid coverage model or length")
     cursor = _Cursor(calls)
-    consecutive = int(model == "prefix")
+    consecutive = int(model in ("prefix", "scatter"))
     for previous, current in pairwise(events):
         start, stop = previous["step"], current["step"]
         if stop < start or (consecutive and stop - start != 1):

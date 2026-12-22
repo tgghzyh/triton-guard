@@ -1,5 +1,8 @@
 """Inspect inference cache traces and check kernel addressing contracts."""
 
+# Hatch and the verifier installer read this before importing the public API.
+__version__ = "3.1.0"
+
 from .capture import capture_sglang, capture_vllm_history
 from .collectives import check_collectives
 from .continuity import ContinuityCheck, check_continuity
@@ -23,8 +26,6 @@ from .verification import verify_trace
 from .verify import BundleCheck, verify_bundle
 from .vllm import capture_vllm, capture_vllm_batch, capture_vllm_llm
 from .writes import WriteCheck, check_writes
-
-__version__ = "3.0.0"
 
 __all__ = [
     "AllReduceCapture",

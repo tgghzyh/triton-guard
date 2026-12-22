@@ -435,3 +435,874 @@ completed_cycles (suc n) idle live epoch current token before enqueue consume af
         (flight_pair (idle n) (live n) (idle (suc n)) (epoch n) (current n)
             (token n) (before n (omega)) (enqueue n (omega))
             (consume n (omega)) (after n (omega)))
+
+-- Project one launch onto active word stores only. The destination and
+-- payload functions keep their issue order. Prefix j is the state after
+-- j stores, so the initial pool is prefix zero.
+last_or_prior : (n i : ℕ) → i < suc n → (goal : Type 0) →
+    (i < n → goal) → (Equal i n → goal) → goal
+last_or_prior zero zero _ goal prior last = last (λ k. zero)
+last_or_prior zero (suc i) bound goal prior last = prior (omega)
+last_or_prior (suc n) zero _ goal prior last = prior (omega)
+last_or_prior (suc n) (suc i) bound goal prior last =
+    last_or_prior n i (omega) goal (λ earlier. prior (omega)) (λ same. last (omega))
+
+transport_positive : (x y : ℕ) → Equal x y → 0 < y → 0 < x
+transport_positive x y same pos = omega
+
+held_at_last : (n i : ℕ) → (dest final : ℕ → ℕ) →
+    Equal i n → 0 < final (dest n) → 0 < final (dest i)
+held_at_last n i dest final same issued =
+    transport_positive (final (dest i)) (final (dest n)) (λ k. final (dest (same k))) issued
+
+-- A fresh receipt is nonzero. Once present, it remains present for the
+-- rest of this launch. Earlier destinations therefore stay claimed.
+pub claimed_through : (n : ℕ) → (dest : ℕ → ℕ) → (claim : ℕ → ℕ → ℕ) →
+    ((j : ℕ) → j < n → 0 < claim (suc j) (dest j)) →
+    ((j x : ℕ) → j < n → 0 < claim j x → 0 < claim (suc j) x) →
+    (i : ℕ) → i < n → 0 < claim n (dest i)
+claimed_through zero dest claim put keep i bound = omega
+claimed_through (suc n) dest claim put keep i bound =
+    last_or_prior n i bound (0 < claim (suc n) (dest i))
+        (λ h. keep n (dest i) (omega)
+            (claimed_through n dest claim (λ j q. put j (omega))
+                (λ j x q. keep j x (omega)) i h))
+        (λ same. held_at_last n i dest (claim (suc n)) same (put n (omega)))
+
+origin_conflict : (x y : ℕ) → 0 < x → Equal y zero → Equal x y → 0 < 0
+origin_conflict x y pos fresh same = omega
+
+held_conflict : (state : ℕ → ℕ) → (x y : ℕ) →
+    0 < state x → Equal (state y) zero → Equal x y → 0 < 0
+held_conflict state x y busy fresh same =
+    origin_conflict (state x) (state y) busy fresh (λ k. state (same k))
+
+-- scatter_claim accepts only an unclaimed destination, so two issued
+-- source words cannot name the same physical word even with equal values.
+pub scatter_unique : (n : ℕ) → (dest : ℕ → ℕ) → (claim : ℕ → ℕ → ℕ) →
+    ((j : ℕ) → j < n → Equal (claim j (dest j)) zero) →
+    ((j : ℕ) → j < n → 0 < claim (suc j) (dest j)) →
+    ((j x : ℕ) → j < n → 0 < claim j x → 0 < claim (suc j) x) →
+    (i j : ℕ) → i < j → j < n → Equal (dest i) (dest j) → 0 < 0
+scatter_unique n dest claim fresh put keep i j earlier issued =
+    held_conflict (claim j) (dest i) (dest j)
+        (claimed_through j dest claim (λ k h. put k (omega))
+            (λ k x h. keep k x (omega)) i earlier)
+        (fresh j issued)
+
+reverse_cell : (x y : ℕ) → Equal x y → Equal y x
+reverse_cell x y same = omega
+
+written_at_last : (n i : ℕ) → (dest payload final : ℕ → ℕ) →
+    Equal i n → Equal (payload n) (final (dest n)) → Equal (payload i) (final (dest i))
+written_at_last n i dest payload final same last =
+    compose (payload i) (payload n) (final (dest i)) (λ k. payload (same k))
+        (compose (payload n) (final (dest n)) (final (dest i)) last
+            (reverse_cell (final (dest i)) (final (dest n)) (λ k. final (dest (same k)))))
+
+-- For every active source, the final pool carries exactly that source's
+-- value at its destination. Later, distinct writes preserve the cell.
+pub scatter_written : (n : ℕ) → (dest payload : ℕ → ℕ) → (pool : ℕ → ℕ → ℕ) →
+    ((i j : ℕ) → i < j → j < n → Equal (dest i) (dest j) → 0 < 0) →
+    ((j : ℕ) → j < n → Equal (payload j) (pool (suc j) (dest j))) →
+    ((j x : ℕ) → j < n → (Equal x (dest j) → 0 < 0) →
+        Equal (pool j x) (pool (suc j) x)) →
+    (i : ℕ) → i < n → Equal (payload i) (pool n (dest i))
+scatter_written zero dest payload pool unique store frame i bound = omega
+scatter_written (suc n) dest payload pool unique store frame i bound =
+    last_or_prior n i bound (Equal (payload i) (pool (suc n) (dest i)))
+        (λ h. compose (payload i) (pool n (dest i)) (pool (suc n) (dest i))
+            (scatter_written n dest payload pool
+                (λ a b less q. unique a b less (omega)) (λ j q. store j (omega))
+                (λ j x q. frame j x (omega)) i h)
+            (frame n (dest i) (omega) (unique i n h (omega))))
+        (λ same. written_at_last n i dest payload (pool (suc n)) same (store n (omega)))
+
+-- A word with no claimant keeps its initial bits through every store.
+pub scatter_untouched : (n : ℕ) → (dest : ℕ → ℕ) → (pool : ℕ → ℕ → ℕ) →
+    ((j x : ℕ) → j < n → (Equal x (dest j) → 0 < 0) →
+        Equal (pool j x) (pool (suc j) x)) →
+    (x : ℕ) → ((j : ℕ) → j < n → Equal x (dest j) → 0 < 0) →
+    Equal (pool zero x) (pool n x)
+scatter_untouched n dest pool frame x untouched =
+    retained n (λ j. pool j x) (λ j h. frame j x h (untouched j h))
+
+-- Compose freshness, persistence, the selected store and its frame rule.
+pub scatter_exact : (n : ℕ) → (dest payload : ℕ → ℕ) →
+    (claim pool : ℕ → ℕ → ℕ) →
+    ((j : ℕ) → j < n → Equal (claim j (dest j)) zero) →
+    ((j : ℕ) → j < n → 0 < claim (suc j) (dest j)) →
+    ((j x : ℕ) → j < n → 0 < claim j x → 0 < claim (suc j) x) →
+    ((j : ℕ) → j < n → Equal (payload j) (pool (suc j) (dest j))) →
+    ((j x : ℕ) → j < n → (Equal x (dest j) → 0 < 0) →
+        Equal (pool j x) (pool (suc j) x)) →
+    ((i : ℕ) → i < n → Equal (payload i) (pool n (dest i))) ×
+    ((x : ℕ) → ((j : ℕ) → j < n → Equal x (dest j) → 0 < 0) →
+        Equal (pool zero x) (pool n x))
+scatter_exact n dest payload claim pool fresh put keep store frame =
+    (scatter_written n dest payload pool
+        (scatter_unique n dest claim fresh put keep) store frame,
+     scatter_untouched n dest pool frame)
+
+slot_extend : (slots width address : ℕ) →
+    address < slots * width → address < suc slots * width
+slot_extend slots width address earlier = omega
+
+slot_last : (last slot width lane : ℕ) → Equal (slot * width) (last * width) →
+    lane < width → slot * width + lane < suc last * width
+slot_last last slot width lane equal live = omega
+
+-- Every accepted active route lies within the complete physical pool.
+pub scatter_bounds : (slots slot width lane : ℕ) →
+    slot < slots → lane < width → slot * width + lane < slots * width
+scatter_bounds zero slot width lane on_page live = omega
+scatter_bounds (suc n) slot width lane on_page live =
+    last_or_prior n slot on_page (slot * width + lane < suc n * width)
+        (λ earlier. slot_extend n width (slot * width + lane)
+            (scatter_bounds n slot width lane earlier live))
+        (λ last. slot_last n slot width lane (λ k. last k * width) live)
+
+-- Position induction for a sealed scheduler, runtime and observer stream.
+-- The horizon is supplied independently, not inferred from the common tail.
+cursor_bound : (origin last n : ℕ) → Equal origin zero →
+    Equal last (origin + n) → Equal last n
+cursor_bound origin last n start total = omega
+
+pub sealed_length : (n : ℕ) → (cursor : ℕ → ℕ) →
+    Equal (cursor zero) zero →
+    ((j : ℕ) → j < n → Equal (cursor (suc j)) (cursor j + 1)) →
+    Equal (cursor n) n
+sealed_length n cursor start edges =
+    cursor_bound (cursor zero) (cursor n) n start (generation_chain n cursor edges)
+
+same_cursor : (n cursor seal : ℕ) → Equal cursor n → Equal cursor seal → Equal n seal
+same_cursor n cursor seal actual target = omega
+
+pub no_common_truncation : (n seal : ℕ) → (cursor : ℕ → ℕ) →
+    Equal (cursor zero) zero →
+    ((j : ℕ) → j < n → Equal (cursor (suc j)) (cursor j + 1)) →
+    Equal (cursor n) seal → n < seal → 0 < 0
+no_common_truncation n seal cursor start edges closed short =
+    stale_generation n seal short
+        (same_cursor n (cursor n) seal (sealed_length n cursor start edges) closed)
+
+-- An implementation and its reference can use different state encodings.
+-- The simulation hypothesis relates their projections on a common input.
+pub projection_refinement : (n : ℕ) → (observed reference : ℕ → ℕ) →
+    Equal (observed zero) (reference zero) →
+    ((j : ℕ) → j < n → Equal (observed j) (reference j) →
+        Equal (observed (suc j)) (reference (suc j))) →
+    Equal (observed n) (reference n)
+projection_refinement zero observed reference base _ = base
+projection_refinement (suc n) observed reference base edges =
+    edges n (omega) (projection_refinement n observed reference base
+        (λ j h. edges j (omega)))
+
+-- During preemption another request can read or release its own reference.
+-- The suspended holder cannot disappear, so its epoch cannot advance.
+pub paused_lease : (n : ℕ) → (holder epoch : ℕ → ℕ) →
+    Equal (holder zero) 1 →
+    ((j : ℕ) → j < n → Equal (holder j) 1 → Equal (holder (suc j)) 1) →
+    ((j : ℕ) → j < n → Equal (holder j) 1 → Equal (epoch j) (epoch (suc j))) →
+    (Equal (holder n) 1) × (Equal (epoch zero) (epoch n))
+paused_lease n holder epoch live keep preserve =
+    (projection_refinement n holder (λ j. 1) live keep,
+     retained n epoch (λ j h. preserve j h
+        (projection_refinement j holder (λ k. 1) live (λ k hk. keep k (omega)))))
+
+-- An outstanding ticket remains bound even if other requests run.
+pub pending_no_recycle : (n : ℕ) → (pending epoch : ℕ → ℕ) →
+    Equal (pending zero) 1 →
+    ((j : ℕ) → j < n → Equal (pending j) 1 → Equal (pending (suc j)) 1) →
+    ((j : ℕ) → j < n → Equal (pending j) 1 → Equal (epoch j) (epoch (suc j))) →
+    Equal (epoch zero) (epoch n)
+pending_no_recycle n pending epoch live keep pin =
+    retained n epoch (λ j h. pin j h
+        (projection_refinement j pending (λ k. 1) live (λ k hk. keep k (omega))))
+
+-- A later allocation cannot make a stale ticket current again.
+epoch_gap : (start finish n : ℕ) → 0 < n →
+    Equal finish (start + n) → start < finish
+epoch_gap start finish n live chain = omega
+
+pub no_epoch_aba : (n : ℕ) → (generation : ℕ → ℕ) → 0 < n →
+    ((j : ℕ) → j < n → Equal (generation (suc j)) (generation j + 1)) →
+    Equal (generation zero) (generation n) → 0 < 0
+no_epoch_aba n generation live links =
+    stale_generation (generation zero) (generation n)
+        (epoch_gap (generation zero) (generation n) n live
+            (generation_chain n generation links))
+
+-- A pin can denote one suspended request's membership or the outstanding
+-- bit of a write. Gains and drops are projected onto the same pin.
+pin_survives : (before after gain drop : ℕ) →
+    Equal (before + gain) (after + drop) → Equal drop 0 →
+    after < 2 → Equal before 1 → Equal after 1
+pin_survives before after gain drop balance kept bit live = omega
+
+pin_blocks_reuse : (pin refs prior next : ℕ) →
+    pin < refs + 1 → (0 < refs → Equal prior next) →
+    Equal pin 1 → Equal prior next
+pin_blocks_reuse pin refs prior next member rule live = rule (omega)
+
+-- Preservation now follows from local accounting rules. There is no
+-- hypothesis that the pin stays set or that the epoch stays unchanged.
+pub pinned_interval : (n : ℕ) → (pin gain drop refs epoch : ℕ → ℕ) →
+    Equal (pin zero) 1 →
+    ((j : ℕ) → j < n → Equal (pin j + gain j) (pin (suc j) + drop j)) →
+    ((j : ℕ) → j < n → Equal (drop j) 0) →
+    ((j : ℕ) → j < n → pin (suc j) < 2) →
+    ((j : ℕ) → j < n → pin j < refs j + 1) →
+    ((j : ℕ) → j < n → 0 < refs j → Equal (epoch j) (epoch (suc j))) →
+    (Equal (pin n) 1) × (Equal (epoch zero) (epoch n))
+pinned_interval n pin gain drop refs epoch live balance kept bit member reuse =
+    paused_lease n pin epoch live
+        (λ j h. pin_survives (pin j) (pin (suc j)) (gain j) (drop j)
+            (balance j h) (kept j h) (bit j h))
+        (λ j h. pin_blocks_reuse (pin j) (refs j) (epoch j) (epoch (suc j))
+            (member j h) (reuse j h))
+
+-- The other writer is a distinct owner. An exclusive write by that
+-- owner at the end of any prefix would require exactly one reference.
+alias_conflict : (pin refs : ℕ) → Equal pin 1 →
+    pin + 1 < refs + 1 → Equal refs 1 → 0 < 0
+alias_conflict pin refs live both exclusive = omega
+
+pub suspended_writer_exclusion : (n : ℕ) → (pin gain drop : ℕ → ℕ) → (refs : ℕ) →
+    Equal (pin zero) 1 →
+    ((j : ℕ) → j < n → Equal (pin j + gain j) (pin (suc j) + drop j)) →
+    ((j : ℕ) → j < n → Equal (drop j) 0) →
+    ((j : ℕ) → j < n → pin (suc j) < 2) →
+    pin n + 1 < refs + 1 → Equal refs 1 → 0 < 0
+suspended_writer_exclusion n pin gain drop refs live balance kept bit both exclusive =
+    alias_conflict (pin n) refs
+        (projection_refinement n pin (λ j. 1) live
+            (λ j h. pin_survives (pin j) (pin (suc j)) (gain j) (drop j)
+                (balance j h) (kept j h) (bit j h)))
+        both exclusive
+
+-- One physical slot, indexed by the original event sequence. Keep even
+-- unrelated events as action 0. A write or completion (1) publishes seq+1.
+-- Allocation, issue and last release (2 or higher) erase the old stamp.
+pub publication_step : ℕ → ℕ → ℕ → ℕ
+publication_step zero prior seq = prior
+publication_step (suc zero) prior seq = suc seq
+publication_step (suc (suc k)) prior seq = zero
+
+-- An actual event index is returned. Every event after that publisher
+-- and before this access must be neutral for this slot.
+abbrev pub Publisher : ℕ → (ℕ → ℕ) → (ℕ → ℕ) → ℕ → Type 0
+Publisher n action epoch stamp =
+    (i : ℕ) × ((i < n) × (Equal stamp (suc i) ×
+        (Equal (action i) 1 × (Equal (epoch i) (epoch n) ×
+            ((j : ℕ) → i < j → j < n → Equal (action j) zero)))))
+
+empty_publisher : (n stamp : ℕ) → (action epoch : ℕ → ℕ) →
+    Equal stamp zero → 0 < stamp → Publisher n action epoch stamp
+empty_publisher n stamp action epoch empty live =
+    (zero, (omega, (omega, (omega, (omega, λ j a b. omega)))))
+
+keep_last_action : (action : ℕ → ℕ) → (j n : ℕ) →
+    Equal j n → Equal (action n) zero → Equal (action j) zero
+keep_last_action action j n last kept =
+    compose (action j) (action n) zero (λ k. action (last k)) kept
+
+keep_publisher : (n prior next : ℕ) → (action epoch : ℕ → ℕ) →
+    Equal (action n) zero → Equal (epoch n) (epoch (suc n)) →
+    Equal next prior → Publisher n action epoch prior →
+    Publisher (suc n) action epoch next
+keep_publisher n prior next action epoch neutral steady kept
+    (i, (earlier, (origin, (wrote, (same, suffix))))) =
+    (i, (omega, (compose next prior (suc i) kept origin, (wrote,
+        (compose (epoch i) (epoch n) (epoch (suc n)) same steady,
+         λ j after bound. last_or_prior n j bound (Equal (action j) zero)
+            (suffix j after) (λ last. keep_last_action action j n last neutral))))))
+
+publication_edge : (n tag prior next : ℕ) → (action epoch : ℕ → ℕ) →
+    Equal (action n) tag → (tag < 2 → Equal (epoch n) (epoch (suc n))) →
+    Equal next (publication_step tag prior n) →
+    (0 < prior → Publisher n action epoch prior) →
+    0 < next → Publisher (suc n) action epoch next
+unfolding publication_step
+publication_edge n zero prior next action epoch neutral stable step before live =
+    keep_publisher n prior next action epoch neutral (stable (omega))
+        step (before (omega))
+publication_edge n (suc zero) prior next action epoch wrote stable step before live =
+    (n, (omega, (step, (wrote, (stable (omega), λ j a b. omega)))))
+publication_edge n (suc (suc k)) prior next action epoch tag stable step before live =
+    empty_publisher (suc n) next action epoch step live
+
+-- The read/share guard supplies only positivity. Induction reconstructs
+-- the earlier write or completion, its epoch and the whole neutral suffix.
+pub access_origin : (n : ℕ) → (action epoch stamp : ℕ → ℕ) →
+    Equal (stamp zero) zero →
+    ((j : ℕ) → j < n → Equal (stamp (suc j)) (publication_step (action j) (stamp j) j)) →
+    ((j : ℕ) → j < n → action j < 2 → Equal (epoch j) (epoch (suc j))) →
+    0 < stamp n → Publisher n action epoch (stamp n)
+access_origin zero action epoch stamp start edges stable =
+    empty_publisher zero (stamp zero) action epoch start
+access_origin (suc n) action epoch stamp start edges stable =
+    publication_edge n (action n) (stamp n) (stamp (suc n)) action epoch
+        (λ k. action n) (stable n (omega)) (edges n (omega))
+        (access_origin n action epoch stamp start
+            (λ j b. edges j (omega)) (λ j b. stable j (omega)))
+
+-- A positive stamp identifies one event, not merely some prior writer.
+publisher_epoch : (n old time : ℕ) → (action epoch : ℕ → ℕ) →
+    Equal time (suc old) → Publisher n action epoch time →
+    Equal (epoch old) (epoch n)
+publisher_epoch n old time action epoch dated (i, (h, (origin, (wrote, (same, suffix))))) =
+    let unique : Equal old i = omega in
+    compose (epoch old) (epoch i) (epoch n) (λ k. epoch (unique k)) same
+
+dated_positive : (time old : ℕ) → Equal time (suc old) → 0 < time
+dated_positive time old dated = omega
+
+pub no_revived_publication : (n old : ℕ) → (action epoch stamp : ℕ → ℕ) →
+    Equal (stamp zero) zero →
+    ((j : ℕ) → j < n → Equal (stamp (suc j)) (publication_step (action j) (stamp j) j)) →
+    ((j : ℕ) → j < n → action j < 2 → Equal (epoch j) (epoch (suc j))) →
+    epoch old < epoch n → Equal (stamp n) (suc old) → 0 < 0
+no_revived_publication n old action epoch stamp start edges stable stale dated =
+    stale_generation (epoch old) (epoch n) stale
+        (publisher_epoch n old (stamp n) action epoch dated
+            (access_origin n action epoch stamp start edges stable
+                (dated_positive (stamp n) old dated)))
+
+-- No generation or reference-count premises are needed below. A clear is
+-- destructive even if the slot number and generation both stay the same.
+clear_publication : (tag prior next seq : ℕ) → 1 < tag →
+    Equal next (publication_step tag prior seq) → Equal next zero
+unfolding publication_step
+clear_publication zero prior next seq reset edge = omega
+clear_publication (suc zero) prior next seq reset edge = omega
+clear_publication (suc (suc k)) prior next seq reset edge = edge
+
+impossible_empty : (next : ℕ) → 0 < 0 → Equal next zero
+impossible_empty next impossible = omega
+
+empty_without_publish : (tag prior next seq : ℕ) →
+    Equal prior zero → (Equal tag 1 → 0 < 0) →
+    Equal next (publication_step tag prior seq) → Equal next zero
+unfolding publication_step
+empty_without_publish zero prior next seq empty absent edge =
+    compose next prior zero edge empty
+empty_without_publish (suc zero) prior next seq empty absent edge =
+    impossible_empty next (absent (omega))
+empty_without_publish (suc (suc k)) prior next seq empty absent edge = edge
+
+pub empty_until_publish : (n : ℕ) → (action stamp : ℕ → ℕ) →
+    Equal (stamp zero) zero →
+    ((j : ℕ) → j < n → Equal (stamp (suc j)) (publication_step (action j) (stamp j) j)) →
+    ((j : ℕ) → j < n → Equal (action j) 1 → 0 < 0) →
+    Equal (stamp n) zero
+empty_until_publish n action stamp start edges absent =
+    projection_refinement n stamp (λ j. zero) start
+        (λ j h empty. empty_without_publish (action j) (stamp j) (stamp (suc j)) j
+            empty (absent j h) (edges j h))
+
+transfer_clear : (prior next : ℕ) → 1 < prior → Equal prior next → 1 < next
+transfer_clear prior next reset same = omega
+
+pub empty_since_clear : (n k : ℕ) → (action stamp : ℕ → ℕ) → k < n → 1 < action k →
+    ((j : ℕ) → k < j + 1 → j < n →
+        Equal (stamp (suc j)) (publication_step (action j) (stamp j) j)) →
+    ((j : ℕ) → k < j → j < n → Equal (action j) 1 → 0 < 0) →
+    Equal (stamp n) zero
+empty_since_clear zero k action stamp bound reset edges absent = omega
+empty_since_clear (suc n) k action stamp bound reset edges absent =
+    last_or_prior n k bound (Equal (stamp (suc n)) zero)
+        (λ early. empty_without_publish (action n) (stamp n) (stamp (suc n)) n
+            (empty_since_clear n k action stamp early reset
+                (λ j from_k h. edges j from_k (omega)) (λ j after h. absent j after (omega)))
+            (absent n early (omega)) (edges n (omega) (omega)))
+        (λ last. clear_publication (action n) (stamp n) (stamp (suc n)) n
+            (transfer_clear (action k) (action n) reset (λ t. action (last t)))
+            (edges n (omega) (omega)))
+
+pub no_access_since_clear : (n k : ℕ) → (action stamp : ℕ → ℕ) → k < n → 1 < action k →
+    ((j : ℕ) → k < j + 1 → j < n →
+        Equal (stamp (suc j)) (publication_step (action j) (stamp j) j)) →
+    ((j : ℕ) → k < j → j < n → Equal (action j) 1 → 0 < 0) →
+    0 < stamp n → 0 < 0
+no_access_since_clear n k action stamp bound reset edges absent live =
+    origin_conflict (stamp n) (stamp n) live
+        (empty_since_clear n k action stamp bound reset edges absent) (λ t. stamp n)
+
+-- Track the generation field separately from the timestamp. A consumer
+-- checks the former. It need not supply a nonzero timestamp as a premise.
+pub publication_tag : ℕ → ℕ → ℕ → ℕ
+publication_tag zero prior generation = prior
+publication_tag (suc zero) prior generation = generation
+publication_tag (suc (suc k)) prior generation = zero
+
+published_edge : (tag old new prior next generation seq : ℕ) →
+    Equal new (publication_tag tag old generation) →
+    Equal next (publication_step tag prior seq) →
+    (0 < old → 0 < prior) → 0 < new → 0 < next
+unfolding publication_tag publication_step
+published_edge zero old new prior next generation seq label time before live =
+    transport_positive next prior time (before (omega))
+published_edge (suc zero) old new prior next generation seq label time before live =
+    dated_positive next seq time
+published_edge (suc (suc k)) old new prior next generation seq label time before live = omega
+
+pub published_has_stamp : (n : ℕ) → (action epoch published stamp : ℕ → ℕ) →
+    Equal (published zero) zero →
+    ((j : ℕ) → j < n →
+        Equal (published (suc j)) (publication_tag (action j) (published j) (epoch j))) →
+    ((j : ℕ) → j < n →
+        Equal (stamp (suc j)) (publication_step (action j) (stamp j) j)) →
+    0 < published n → 0 < stamp n
+published_has_stamp zero action epoch published stamp start tags times live = omega
+published_has_stamp (suc n) action epoch published stamp start tags times live =
+    published_edge (action n) (published n) (published (suc n))
+        (stamp n) (stamp (suc n)) (epoch n) n (tags n (omega)) (times n (omega))
+        (published_has_stamp n action epoch published stamp start
+            (λ j h. tags j (omega)) (λ j h. times j (omega))) live
+
+-- The two numerical guards from kv_consume suffice. Quiescence, ownership
+-- and matching a completion to its issue are enforced separately.
+pub read_share_origin : (n : ℕ) → (action epoch published stamp : ℕ → ℕ) →
+    Equal (published zero) zero → Equal (stamp zero) zero →
+    ((j : ℕ) → j < n →
+        Equal (published (suc j)) (publication_tag (action j) (published j) (epoch j))) →
+    ((j : ℕ) → j < n →
+        Equal (stamp (suc j)) (publication_step (action j) (stamp j) j)) →
+    ((j : ℕ) → j < n → action j < 2 → Equal (epoch j) (epoch (suc j))) →
+    0 < epoch n → Equal (published n) (epoch n) →
+    Publisher n action epoch (stamp n)
+read_share_origin n action epoch published stamp empty start tags times stable live matched =
+    access_origin n action epoch stamp start times stable
+        (published_has_stamp n action epoch published stamp empty tags times
+            (transport_positive (published n) (epoch n) matched live))
+
+
+q_mul_le : (x y k : ℕ) → x < y + 1 → x * k < y * k + 1
+q_mul_le x y zero le = omega
+q_mul_le x y (suc k) le = omega (q_mul_le x y k le)
+
+q_scale : (k x y : ℕ) → x < y + 1 → k * x < k * y + 1
+q_scale zero x y le = omega
+q_scale (suc k) x y le = omega (q_scale k x y le)
+
+q_expand : (x y z : ℕ) → Equal ((x + y) * z) (x * z + y * z)
+q_expand x y zero = omega
+q_expand x y (suc z) = omega (q_expand x y z)
+
+q_spread : (x y z : ℕ) → Equal (x * (y + z)) (x * y + x * z)
+q_spread zero y z = omega
+q_spread (suc x) y z = omega (q_spread x y z)
+
+q_turn : (x y : ℕ) → Equal (x * y) (y * x)
+q_turn zero y = omega
+q_turn (suc x) y = omega (q_turn x y)
+
+-- After checking sign preservation, work on the nonnegative magnitudes
+-- a and b before quantization, x and y after it, with bounds ea and eb.
+pub quant_product_upper : (a b x y ea eb : ℕ) →
+    x < a + ea + 1 → y < b + eb + 1 →
+    x * y < a * b + (a * eb + b * ea + ea * eb) + 1
+quant_product_upper a b x y ea eb left right =
+    omega (q_mul_le x (a + ea) y left, q_expand a ea y,
+        q_scale a y (b + eb) right, q_spread a b eb,
+        q_scale ea y (b + eb) right, q_spread ea b eb,
+        q_turn ea b)
+
+pub quant_product_lower : (a b x y ea eb : ℕ) →
+    a < x + ea + 1 → b < y + eb + 1 → x < a + ea + 1 →
+    a * b < x * y + (a * eb + b * ea + ea * eb) + 1
+quant_product_lower a b x y ea eb left right bound =
+    omega (q_mul_le a (x + ea) b left, q_expand x ea b,
+        q_scale x b (y + eb) right, q_spread x y eb,
+        q_mul_le x (a + ea) eb bound, q_expand a ea eb,
+        q_turn ea b)
+
+-- For positive products advance the left sum by a*b and the right by x*y.
+-- For negative products exchange the two increments. Their difference
+-- represents the signed error, including cancellation across terms.
+pub q_choose : ℕ → ℕ → ℕ → ℕ
+q_choose zero p q = p
+q_choose (suc n) p q = q
+
+q_accumulate : (sign l r bound nl nr next a b x y ea eb : ℕ) →
+    ((l < r + bound + 1) × (r < l + bound + 1)) →
+    x < a + ea + 1 → a < x + ea + 1 →
+    y < b + eb + 1 → b < y + eb + 1 →
+    Equal nl (l + q_choose sign (a * b) (x * y)) →
+    Equal nr (r + q_choose sign (x * y) (a * b)) →
+    Equal next (bound + (a * eb + b * ea + ea * eb)) →
+    (nl < nr + next + 1) × (nr < nl + next + 1)
+unfolding q_choose
+q_accumulate zero l r bound nl nr next a b x y ea eb prior xa ax yb by dl dr grow =
+    (omega (quant_product_lower a b x y ea eb ax by xa),
+     omega (quant_product_upper a b x y ea eb xa yb))
+q_accumulate (suc k) l r bound nl nr next a b x y ea eb prior xa ax yb by dl dr grow =
+    (omega (quant_product_upper a b x y ea eb xa yb),
+     omega (quant_product_lower a b x y ea eb ax by xa))
+
+pub quant_dot_error : (n : ℕ) → (sign l r bound a b x y ea eb : ℕ → ℕ) →
+    Equal (l zero) (r zero) → Equal (bound zero) zero →
+    ((j : ℕ) → j < n → x j < a j + ea j + 1) →
+    ((j : ℕ) → j < n → a j < x j + ea j + 1) →
+    ((j : ℕ) → j < n → y j < b j + eb j + 1) →
+    ((j : ℕ) → j < n → b j < y j + eb j + 1) →
+    ((j : ℕ) → j < n → Equal (l (suc j)) (l j + q_choose (sign j) (a j * b j) (x j * y j))) →
+    ((j : ℕ) → j < n → Equal (r (suc j)) (r j + q_choose (sign j) (x j * y j) (a j * b j))) →
+    ((j : ℕ) → j < n → Equal (bound (suc j)) (bound j + (a j * eb j + b j * ea j + ea j * eb j))) →
+    (l n < r n + bound n + 1) × (r n < l n + bound n + 1)
+quant_dot_error zero sign l r bound a b x y ea eb init fresh xa ax yb by dl dr grow =
+    (omega, omega)
+quant_dot_error (suc n) sign l r bound a b x y ea eb init fresh xa ax yb by dl dr grow =
+    q_accumulate (sign n) (l n) (r n) (bound n) (l (suc n)) (r (suc n)) (bound (suc n))
+        (a n) (b n) (x n) (y n) (ea n) (eb n)
+        (quant_dot_error n sign l r bound a b x y ea eb init fresh
+            (λ j h. xa j (omega)) (λ j h. ax j (omega))
+            (λ j h. yb j (omega)) (λ j h. by j (omega))
+            (λ j h. dl j (omega)) (λ j h. dr j (omega)) (λ j h. grow j (omega)))
+        (xa n (omega)) (ax n (omega)) (yb n (omega)) (by n (omega))
+        (dl n (omega)) (dr n (omega)) (grow n (omega))
+
+
+-- Project each key onto absolute positions before taking an offset.
+-- The live window test is q < k + w. It never subtracts a future key.
+abbrev pub AttentionVisible : ℕ → ℕ → ℕ → ℕ → Type 0
+AttentionVisible q k w valid =
+    (Equal valid 1) × ((k < q + 1) × (0 < w → q < k + w))
+
+pub attention_rebase : (q k w valid offset : ℕ) →
+    (AttentionVisible q k w valid →
+        AttentionVisible (q + offset) (k + offset) w valid) ×
+    (AttentionVisible (q + offset) (k + offset) w valid →
+        AttentionVisible q k w valid)
+attention_rebase q k w valid offset =
+    (λ active. (active.0, (omega active.1.0, λ live. omega (active.1.1 live))),
+     λ shifted. (shifted.0, (omega shifted.1.0, λ live. omega (shifted.1.1 live))))
+
+pub attention_padding : (q k w : ℕ) → AttentionVisible q k w zero → 0 < 0
+attention_padding q k w (real, limits) = omega
+
+pub attention_future : (q k w valid : ℕ) → q < k → AttentionVisible q k w valid → 0 < 0
+attention_future q k w valid future (real, (causal, window)) = omega
+
+pub attention_window_edge : (q k w valid : ℕ) → 0 < w → Equal q (k + w) →
+    AttentionVisible q k w valid → 0 < 0
+attention_window_edge q k w valid live edge (real, (causal, window)) =
+    stale_generation q (k + w) (window live) edge
+
+pub attention_self : (q w : ℕ) → AttentionVisible q q w 1
+attention_self q w = (omega, (omega, λ live. omega))
+
+-- Pair width h gives a full rotary dimension of 2*h. Adjacent pairs
+-- occupy (2*i, 2*i+1). Split halves use (i, h+i).
+pub rope_pair_bounds : (h i j : ℕ) → i < j → j < h →
+    (i + i + 1 < j + j) × ((j + j + 1 < h + h) ×
+        ((j < h + i) × ((h + i < h + j) × (h + j < h + h))))
+rope_pair_bounds h i j order bound = (omega, (omega, (omega, (omega, omega))))
+
+-- A pair (positive, negative) denotes their difference. No bound or
+-- choice of sign is imposed on any coordinate, cosine or sine.
+abbrev pub RopeInteger : Type 0
+RopeInteger = ℕ × ℕ
+
+abbrev pub rope_plus : RopeInteger → RopeInteger → RopeInteger
+rope_plus x y = (x.0 + y.0, x.1 + y.1)
+
+abbrev pub rope_minus : RopeInteger → RopeInteger → RopeInteger
+rope_minus x y = (x.0 + y.1, x.1 + y.0)
+
+abbrev pub rope_mul : RopeInteger → RopeInteger → RopeInteger
+rope_mul x y = (x.0 * y.0 + x.1 * y.1, x.0 * y.1 + x.1 * y.0)
+
+abbrev pub rope_eq : RopeInteger → RopeInteger → Type 0
+rope_eq x y = Equal (x.0 + y.1) (x.1 + y.0)
+
+abbrev pub rope_dot : RopeInteger → RopeInteger → RopeInteger → RopeInteger → RopeInteger
+rope_dot x y u v = rope_plus (rope_mul x u) (rope_mul y v)
+
+abbrev pub rope_cross : RopeInteger → RopeInteger → RopeInteger → RopeInteger → RopeInteger
+rope_cross x y u v = rope_minus (rope_mul x v) (rope_mul y u)
+
+pub rope_relative : (x y u v c s d t : RopeInteger) →
+    rope_eq
+      (rope_dot (rope_cross x y s c) (rope_dot x y s c)
+                (rope_cross u v t d) (rope_dot u v t d))
+      (rope_dot (rope_dot c s d t) (rope_cross s c t d)
+                (rope_dot x y u v) (rope_cross x y u v))
+rope_relative x y u v c s d t = grind
+
+rope_lift : (x y c : RopeInteger) → rope_eq x y → rope_eq (rope_mul x c) (rope_mul y c)
+rope_lift x y c same =
+    let positive : Equal ((x.0 + y.1) * c.0) ((x.1 + y.0) * c.0) = λ k. (same k) * c.0 in
+    let negative : Equal ((x.0 + y.1) * c.1) ((x.1 + y.0) * c.1) = λ k. (same k) * c.1 in
+    grind
+
+rope_layout_step : (x y u v c s : RopeInteger) → rope_eq x u → rope_eq y v →
+    (rope_eq (rope_cross x y s c) (rope_cross u v s c)) ×
+    (rope_eq (rope_dot x y s c) (rope_dot u v s c))
+rope_layout_step x y u v c s same_x same_y =
+    (omega (rope_lift x u c same_x, rope_lift y v s same_y),
+     omega (rope_lift x u s same_x, rope_lift y v c same_y))
+
+
+-- x' = c*x - s*y. y' = s*x + c*y. The two layouts may even
+-- use different positive/negative representatives of one integer.
+pub rope_pair_layout : (h i : ℕ) → (adjacent split : ℕ → RopeInteger) →
+    (c s : RopeInteger) → i < h →
+    ((j : ℕ) → j < h → rope_eq (adjacent (j + j)) (split j)) →
+    ((j : ℕ) → j < h → rope_eq (adjacent (j + j + 1)) (split (h + j))) →
+    (rope_eq (rope_cross (adjacent (i + i)) (adjacent (i + i + 1)) s c)
+             (rope_cross (split i) (split (h + i)) s c)) ×
+    (rope_eq (rope_dot (adjacent (i + i)) (adjacent (i + i + 1)) s c)
+             (rope_dot (split i) (split (h + i)) s c))
+rope_pair_layout h i adjacent split c s live first second =
+    rope_layout_step (adjacent (i + i)) (adjacent (i + i + 1)) (split i) (split (h + i))
+        c s (first i live) (second i live)
+
+pub rope_radius : (x y c s : RopeInteger) →
+    rope_eq
+        (rope_dot (rope_cross x y s c) (rope_dot x y s c)
+                  (rope_cross x y s c) (rope_dot x y s c))
+        (rope_mul (rope_dot c s c s) (rope_dot x y x y))
+rope_radius x y c s = grind
+
+-- Natural masses can represent rational vectors over a shared
+-- denominator. The supplied local relation is u_i * b = w_i * a.
+attn_cancel : (x y z : ℕ) → Equal (x * z) (y * z) → 0 < z → Equal x y
+attn_cancel x y z same live = grind
+
+attn_cross : (x y u v a b : ℕ) → 0 < b →
+    Equal (y * b) (x * a) → Equal (v * b) (u * a) → Equal (y * u) (x * v)
+attn_cross x y u v a b live one two =
+    let first : Equal ((y * b) * u) ((x * a) * u) = λ k. (one k) * u in
+    let second : Equal ((v * b) * x) ((u * a) * x) = λ k. (two k) * x in
+    attn_cancel (y * u) (x * v) b (grind) live
+
+attn_sum_step : (x y u v a b : ℕ) →
+    Equal (y * b) (x * a) → Equal (v * b) (u * a) →
+    Equal ((y + v) * b) ((x + u) * a)
+attn_sum_step x y u v a b one two = grind
+
+pub attn_scale_sum : (n a b : ℕ) → (w u : ℕ → ℕ) →
+    ((i : ℕ) → i < n → Equal (u i * b) (w i * a)) →
+    Equal (memberships n u * b) (memberships n w * a)
+unfolding memberships
+attn_scale_sum zero a b w u terms = grind
+attn_scale_sum (suc n) a b w u terms =
+    attn_sum_step (memberships n w) (memberships n u) (w n) (u n) a b
+        (attn_scale_sum n a b w u (λ i h. terms i (omega))) (terms n (omega))
+
+attn_positive : (x y a b : ℕ) → 0 < x → 0 < a → Equal (y * b) (x * a) → 0 < y
+attn_positive x y a b nonempty factor balance = grind
+
+pub softmax_shift : (n a b : ℕ) → (w u : ℕ → ℕ) →
+    0 < a → 0 < b → 0 < memberships n w →
+    ((i : ℕ) → i < n → Equal (u i * b) (w i * a)) →
+    (0 < memberships n u) ×
+    ((i : ℕ) → i < n → Equal (u i * memberships n w) (w i * memberships n u))
+softmax_shift n a b w u pos den nonempty terms =
+    (attn_positive (memberships n w) (memberships n u) a b nonempty pos
+        (attn_scale_sum n a b w u terms),
+     λ i h. attn_cross (w i) (u i) (memberships n w) (memberships n u) a b den
+        (terms i h) (attn_scale_sum n a b w u terms))
+
+-- If p_i / d equals w_i / W at every key, the entire normalized row
+-- has numerator d. W > 0 is essential when every key is masked out.
+pub softmax_normalized : (n d : ℕ) → (w p : ℕ → ℕ) →
+    0 < d → 0 < memberships n w →
+    ((i : ℕ) → i < n → Equal (p i * memberships n w) (w i * d)) →
+    Equal (memberships n p) d
+softmax_normalized n d w p den nonempty terms =
+    attn_cancel (memberships n p) d (memberships n w)
+        (compose (memberships n p * memberships n w) (memberships n w * d)
+            (d * memberships n w)
+            (attn_scale_sum n d (memberships n w) w p terms) (grind)) nonempty
+
+attn_weight_term : (w u v a b : ℕ) → Equal (u * b) (w * a) →
+    Equal ((u * v) * b) ((w * v) * a)
+attn_weight_term w u v a b scaled =
+    let lifted : Equal ((u * b) * v) ((w * a) * v) = λ k. (scaled k) * v in
+    grind
+
+abbrev pub Moment : ℕ → (ℕ → ℕ) → (ℕ → ℕ) → ℕ
+Moment n w v = memberships n (λ i. w i * v i)
+
+pub softmax_weighted : (n a b : ℕ) → (w u v : ℕ → ℕ) →
+    0 < b → ((i : ℕ) → i < n → Equal (u i * b) (w i * a)) →
+    Equal (Moment n u v * memberships n w) (Moment n w v * memberships n u)
+softmax_weighted n a b w u v den terms =
+    attn_cross (Moment n w v) (Moment n u v) (memberships n w) (memberships n u)
+        a b den
+        (attn_scale_sum n a b (λ i. w i * v i) (λ i. u i * v i)
+            (λ i h. attn_weight_term (w i) (u i) (v i) a b (terms i h)))
+        (attn_scale_sum n a b w u terms)
+
+-- Apply the weighted identity to both halves of any signed value.
+pub softmax_signed : (n a b : ℕ) → (w u positive negative : ℕ → ℕ) →
+    0 < b → ((i : ℕ) → i < n → Equal (u i * b) (w i * a)) →
+    Equal (Moment n u positive * memberships n w + Moment n w negative * memberships n u)
+          (Moment n w positive * memberships n u + Moment n u negative * memberships n w)
+softmax_signed n a b w u positive negative den terms =
+    omega (softmax_weighted n a b w u positive den terms,
+           softmax_weighted n a b w u negative den terms)
+
+attn_interval_step : (w total v width lo hi : ℕ) →
+    lo * total < width + 1 → width < hi * total + 1 →
+    (0 < w → lo < v + 1) → (0 < w → v < hi + 1) →
+    (lo * (total + w) < width + w * v + 1) ×
+    (width + w * v < hi * (total + w) + 1)
+attn_interval_step w total v width lo hi left right lower upper = (grind, grind)
+
+pub softmax_interval : (n lo hi : ℕ) → (w v : ℕ → ℕ) →
+    ((i : ℕ) → i < n → 0 < w i → lo < v i + 1) →
+    ((i : ℕ) → i < n → 0 < w i → v i < hi + 1) →
+    (lo * memberships n w < Moment n w v + 1) ×
+    (Moment n w v < hi * memberships n w + 1)
+unfolding memberships
+softmax_interval zero lo hi w v lower upper = (grind, grind)
+softmax_interval (suc n) lo hi w v lower upper =
+    let previous = softmax_interval n lo hi w v
+        (λ i h. lower i (omega)) (λ i h. upper i (omega)) in
+    attn_interval_step (w n) (memberships n w) (v n) (Moment n w v)
+        lo hi previous.0 previous.1 (lower n (omega)) (upper n (omega))
+
+pub softmax_empty : (n : ℕ) → (w : ℕ → ℕ) →
+    ((i : ℕ) → i < n → Equal (w i) zero) → Equal (memberships n w) zero
+unfolding memberships
+softmax_empty zero w masked = omega
+softmax_empty (suc n) w masked =
+    omega (softmax_empty n w (λ i h. masked i (omega)), masked n (omega))
+
+-- For logits k*log(base), derive the common factor by induction rather
+-- than taking it as a premise. Zero entries of mask suppress whole keys.
+pub attention_power : ℕ → ℕ → ℕ
+attention_power base zero = 1
+attention_power base (suc n) = attention_power base n * base
+
+attn_power_positive : (base n : ℕ) → 0 < base → 0 < attention_power base n
+unfolding attention_power
+attn_power_positive base zero live = omega
+attn_power_positive base (suc n) live = grind (attn_power_positive base n live)
+
+pub attention_power_shift : (base k d : ℕ) →
+    Equal (attention_power base (k + d))
+        (attention_power base k * attention_power base d)
+unfolding attention_power
+attention_power_shift base k zero = grind
+attention_power_shift base k (suc d) =
+    let prior = attention_power_shift base k d in
+    let scaled : Equal (attention_power base (k + d) * base)
+        ((attention_power base k * attention_power base d) * base) = λ i. (prior i) * base in
+    grind
+
+abbrev pub GridMass : ℕ → ℕ → (ℕ → ℕ) → (ℕ → ℕ) → ℕ → ℕ
+GridMass base d mask score i = mask i * attention_power base (score i + d)
+
+attn_grid_scale : (base d : ℕ) → (mask score : ℕ → ℕ) → (i : ℕ) →
+    Equal (GridMass base d mask score i * 1)
+          (GridMass base 0 mask score i * attention_power base d)
+attn_grid_scale base d mask score i =
+    let lifted : Equal (mask i * attention_power base (score i + d))
+        (mask i * (attention_power base (score i) * attention_power base d)) =
+            λ k. mask i * (attention_power_shift base (score i) d k) in
+    grind
+
+pub softmax_grid_translation : (n base d : ℕ) → (mask score v : ℕ → ℕ) →
+    0 < base → 0 < memberships n (GridMass base 0 mask score) →
+    (0 < memberships n (GridMass base d mask score)) ×
+    (((i : ℕ) → i < n →
+        Equal (GridMass base d mask score i * memberships n (GridMass base 0 mask score))
+              (GridMass base 0 mask score i * memberships n (GridMass base d mask score))) ×
+     Equal (Moment n (GridMass base d mask score) v * memberships n (GridMass base 0 mask score))
+           (Moment n (GridMass base 0 mask score) v * memberships n (GridMass base d mask score)))
+softmax_grid_translation n base d mask score v live nonempty =
+    let prior = GridMass base 0 mask score in
+    let next = GridMass base d mask score in
+    let shift = softmax_shift n (attention_power base d) 1 prior next
+        (attn_power_positive base d live) (omega) nonempty
+        (λ i h. attn_grid_scale base d mask score i) in
+    (shift.0, (shift.1, softmax_weighted n (attention_power base d) 1 prior next v
+        (omega) (λ i h. attn_grid_scale base d mask score i)))
+
+
+-- A component of a vector clock never decreases on a program-order or
+-- record-to-wait edge. The producer tick is stored here minus one.
+pub memory_visible_chain : (n tick : ℕ) → (clock : ℕ → ℕ) →
+    tick < clock zero →
+    ((j : ℕ) → j < n → clock j < clock (suc j) + 1) →
+    tick < clock n
+memory_visible_chain zero tick clock seen _ = seen
+memory_visible_chain (suc n) tick clock seen links =
+    omega (memory_visible_chain n tick clock seen (λ j h. links j (omega)),
+           links n (omega))
+
+-- A shared address supplies both strict half-open overlap inequalities.
+pub memory_word_overlap : (lo hi base limit addr : ℕ) →
+    lo < addr + 1 → addr < hi → base < addr + 1 → addr < limit →
+    (lo < limit) × (base < hi)
+memory_word_overlap lo hi base limit addr a b c d = (omega, omega)
+
+-- A candidate last writer dominates all earlier visible writes to the word.
+-- If each of two candidates dominates the other, they identify one event.
+pub memory_last_unique : (a b : ℕ) → a < b + 1 → b < a + 1 → Equal a b
+memory_last_unique a b ab ba = omega
+
+-- Strict majority in a fixed membership. The final premise is inclusion-
+-- exclusion for the two sets of distinct voter ids, checked by the client.
+pub voting_overlap : (members left right common : ℕ) →
+    members < left + left → members < right + right →
+    left + right < members + common + 1 → 0 < common
+voting_overlap members left right common l r subset = omega
+
+pub fenced_epoch : (n : ℕ) → (term : ℕ → ℕ) →
+    ((j : ℕ) → j < n → term j < term (suc j)) → term zero + n < term n + 1
+fenced_epoch zero term edges = omega
+fenced_epoch (suc n) term edges =
+    omega (fenced_epoch n term (λ j h. edges j (omega)), edges n (omega))
+
+-- Project a fixed, already certified position through the suffix.
+-- Commit appends one item. Failure and repair preserve the certificate.
+pub fixed_slot : (n i : ℕ) → (tip entry : ℕ → ℕ) →
+    i < tip zero →
+    ((j : ℕ) → j < n → tip j < tip (suc j) + 1) →
+    ((j : ℕ) → j < n → i < tip j → Equal (entry j) (entry (suc j))) →
+    (i < tip n) × (Equal (entry zero) (entry n))
+fixed_slot zero i tip entry live edges keep = (live, λ k. entry zero)
+fixed_slot (suc n) i tip entry live edges keep =
+    let prior = fixed_slot n i tip entry live (λ j h. edges j (omega))
+        (λ j h. keep j (omega)) in
+    (omega (prior.0, edges n (omega)), omega (prior.1, keep n (omega) prior.0))
+
+-- A catch-up with a matching prefix covering the entire certified log also
+-- agrees on every prior slot. Equal lengths alone do not entail this.
+pub repair_projection : (tip common : ℕ) → (committed installed : ℕ → ℕ) →
+    Equal common tip → ((i : ℕ) → i < common → Equal (committed i) (installed i)) →
+    (i : ℕ) → i < tip → Equal (committed i) (installed i)
+repair_projection tip common committed installed full equal i inside = equal i (omega)
+
+-- While a ticket waits, its natural budget is (ahead + 1)*period - age.
+-- A later arrival at the tail leaves ahead unchanged.
+pub idle_decreases : (before after age limit : ℕ) →
+    Equal (before + age) limit → Equal (after + suc age) limit → after < before
+idle_decreases before after age limit old new = omega
+
+pub predecessor_decreases : (ahead before after age period : ℕ) →
+    age < period → Equal (before + age) (suc (suc ahead) * period) →
+    Equal after (suc ahead * period) → after < before
+predecessor_decreases ahead before after age period legal old new = omega
+
+pub waiting_spent : (n : ℕ) → (budget : ℕ → ℕ) →
+    ((j : ℕ) → j < n → budget (suc j) < budget j) →
+    budget n + n < budget zero + 1
+waiting_spent zero budget edges = omega
+waiting_spent (suc n) budget edges =
+    omega (waiting_spent n budget (λ j h. edges j (omega)), edges n (omega))
+
+-- Every prefix still containing the ticket must be shorter than the
+-- initial budget. This rules out infinite waiting in the stated discipline.
+pub waiting_bound : (n ahead period age : ℕ) → (budget : ℕ → ℕ) →
+    Equal (budget zero + age) (suc ahead * period) →
+    ((j : ℕ) → j < n → budget (suc j) < budget j) →
+    0 < budget n → n + age < suc ahead * period
+waiting_bound n ahead period age budget initial edges live =
+    omega (waiting_spent n budget edges)

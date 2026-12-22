@@ -18,6 +18,7 @@ you can ask for. Use Python 3.10+ and install this checkout with
 | [prefix](prefix-model.md) | Consecutive worker batches with page tables and planned slots | Requests resume in one pool with stable pages and aliases | `prefix_overwrite` |
 | [ownership](ownership-model.md) | Allocation, share, detach, release and write events | Record the original ticket and complete synchronized copy snapshots | `copy_mismatch` |
 | [speculation](speculation-model.md) | Candidate trees, acceptance paths and observed copies | Keep one capacity per pool and tag each source at production | `stale_source` |
+| [scatter](scatter-model.md) | Slot plan, per-lane word addresses, source data and complete snapshots | Synchronized reads with one writer per physical word | `untouched_changed` |
 | [tickets](ticket-model.md) | Allocation, write plans and terminal callbacks | Every ticket ID is unique and the recorder observes the complete lifetime | `duplicate_complete` |
 
 A legal relocation can violate the prefix model. Use the ownership model
@@ -81,6 +82,7 @@ Use the same aliases as in the recording. Preserve integer types.
 | Plan | Required fields | Observations excluded from the plan |
 | --- | --- | --- |
 | [Prefix](../examples/plans/prefix-clean.jsonl) | `step`, `requests`, `lengths`, `prefix_lengths`, `block_size`, `num_blocks` | Physical pages, slot mapping and trace version |
+| [Scatter](../examples/plans/scatter.jsonl) | Step, block count, block size, width and slot mapping | `source`, `addresses`, `before`, `after` |
 | [Ownership](../examples/plans/cow.jsonl) | All event metadata including both tickets and the expected `words` for every detach | `before`, `retained`, `copied` |
 | [Speculation](../examples/plans/sglang.jsonl) | All event metadata including parents, capacity, accepted nodes and scheduled copies | Copy `slot` and `source_generation` |
 
@@ -108,7 +110,7 @@ The proof toolchain is a research preview. Use a trusted x86-64 Linux
 machine and the [pinned checkout and build instructions](../rattle/README.md#check-the-mathematical-statement-first).
 For an empty environment follow the [cold build](cold-build.md).
 Bootstrap the Rattle compiler as described in [the implementation guide](../rattle/README.md#check-the-rattle-implementation).
-To verify the library, negative controls, old certificates, all four
+To verify the library, negative controls, old certificates, all five
 models and the bundled A10 histories together, run
 
 ```sh

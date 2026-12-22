@@ -22,7 +22,7 @@ A kernel that uses the live width as its pitch starts it at element 2.
 Both addresses fit in memory, so a bounds check alone misses the error.
 
 This small [Rattle](https://github.com/anthropics/rattle) library states
-71 contracts for address arithmetic, page history, snapshot selection and collective buffers.
+[96 contracts](../docs/contract-inventory.md) for address arithmetic, page history, cache scatters, scheduling, snapshot selection and collective buffers.
 Layout offsets count **elements**.
 Rows start at zero, the innermost stride is one and dimensions are `u32`.
 Here `stride` is the physical distance between row starts and `pitch` is
@@ -104,6 +104,7 @@ out two different field pairs representing the same word.
 | [Tickets](../docs/ticket-model.md) | `ticket_span` | Unseen, a receipt containing the plan's event position and ticket ID, or spent. The page chain also checks the pending count. |
 | [Speculation](../docs/speculation-model.md) | `round_chain` | Generation and either an open row, its selected node code or a closed marker. Only a closed row can start a newer generation. |
 | Collective buffers | `collective`, `flight`, `joined` | Match the scheduled header, carry the buffer epoch and live operation token, and compare nonempty enqueue counts. |
+| [Cache scatter](../docs/scatter-model.md) | `scatter_route`, `scatter_claim`, `scatter_word`, `scatter_effect` | Check each active or padded source lane, admit one writer per destination and compare every cache word against its expected bits. |
 
 The driver evaluates every call with explicit inputs. Python still
 associates each event with a history and threads the predicted state.
@@ -124,6 +125,29 @@ The row-1 witness is useful because row 0 starts at zero for any pitch.
 When only one row is live, changing the pitch alone cannot move an access.
 For the example above, `packed_gap(2, 0, 2, 4)` must return 2,
 and `row_offset(1, 0, 2, 4)` must return 4.
+
+## Scheduling and shared pages
+
+The [schedule checker](../docs/schedule.md) issues the following calls in
+addition to membership and ticket checks. Each has a separate mutation
+in the source gate.
+
+| Contract | Accepted state change |
+| --- | --- |
+| `capture_position`, `capture_field` | Plan, execution and observation agree at the next ordinal below the seal and on every field. |
+| `sched_phase`, `sched_fence` | A paused request can only resume. Outstanding work prevents a control transition. Retirement requires no leases. |
+| `kv_epoch` | Only an allocation increments the generation. Zero and overflow fail. |
+| `kv_refs`, `kv_pending` | Membership, sharing and exclusivity constrain the new count. A waiting block permits only completion. |
+| `sched_commit` | The observed lifecycle successor must agree with both the transition and the fence. |
+| `kv_commit` | The observed phase, reference count and pending bit must agree simultaneously. An acknowledged write requires a running sole owner. |
+| `kv_visible` | Allocation, asynchronous issue and final release clear both the published generation and the producer clock. Write and matching completion set both. Other events preserve them. |
+| `kv_consume` | Reading and sharing require a positive published generation matching the current page and no outstanding write. |
+| `kv_origin` | The backwards search agrees with the one-based producer clock and refers to a strictly earlier event. |
+| `kv_completion` | Ticket, issuer, block and generation must agree before completion publishes a write. |
+
+Python supplies the prior state, chooses the relevant block and associates
+events with the active request. The [differential check](../ci/check_scheduler.py)
+compares selected inputs and complete emitted decisions with the driver.
 
 ## Check the mathematical statement first
 
@@ -159,7 +183,7 @@ bash rattle/theory/check.sh ../anthropics-rattle/antt/target/release/antt
 ```
 
 The script runs `antt check --no-cache rattle/theory/src` and then checks
-23 separate copies containing false claims. Examples include a
+67 separate copies containing false claims. Examples include a
 touching interval treated as an overlap, a stale generation treated as
 current and a sibling treated as the accepted parent. Each check must
 reject the specific claim. The project needs only AnTT's
@@ -211,7 +235,7 @@ bash rattle/check.sh ../anthropics-rattle
 
 For later runs only the last command is needed. The script copies the
 library into a temporary package in the writable Rattle checkout. It
-builds the library with proofs enabled and checks 71 independent
+builds the library with proofs enabled and checks 96 independent
 changes. For example, relaxing the strict step comparison allows a write
 in the owner's previous step. Comparing the retained word twice loses the
 check on the destination. Dropping the equality on the last accepted
@@ -277,7 +301,7 @@ printed output, Python classification and mapping to the kernels have no
 functional proof. This replay tests agreement on a finite corpus.
 
 The driver accepts several fixed-arity operations in one invocation,
-preserving output order. The [529 history controls](replay/model-cases.json)
+preserving output order. The [730 history controls](replay/model-cases.json)
 and [73 layout controls](replay/layout-cases.json) include invalid transitions,
 valid transitions and machine-width limits.
 

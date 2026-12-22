@@ -18,7 +18,30 @@ def _required(calls: list[_Call]) -> Iterator[str]:
     # Keep every occurrence until after the check. Only the input stream
     # is available here, never the model's state or its fact list.
     for name, args, result in calls:
-        if name == "prefix_entry":
+        if name == "scatter_route":
+            active, slot, bound, width, lane, observed = args
+            yield _relation(observed, 2**64 - 1)
+            if active:
+                yield _relation(slot, bound)
+                if slot < bound:
+                    yield _relation(
+                        slot * width + lane, observed, f"({slot} * {width} + {lane})"
+                    )
+        elif name == "scatter_claim":
+            prior, source, value = args
+            yield (
+                f"0 < {prior}"
+                if prior
+                else f"Equal ({source + 1} * 4294967296 + {value}) {result}"
+            )
+        elif name == "scatter_word":
+            receipt, address, target, _, value, before = args
+            yield f"Equal {address} {target}"
+            yield f"Equal {result} {value if receipt else before}"
+        elif name == "scatter_effect":
+            receipt, _, _, _, value, before, observed = args
+            yield _relation(value if receipt else before, observed)
+        elif name == "prefix_entry":
             yield f"Equal ({args[0]} * 4294967296 + {args[1]}) {result}"
         elif name == "prefix_chain":
             prior, _, _, old, step, length, covered, _, end, _, _ = args
@@ -220,7 +243,15 @@ def _history(calls: list[_Call]) -> Iterator[str]:
 def _additional(calls: list[_Call]) -> Iterator[str]:
     # Generate these even if the original model stopped at the first fault.
     for name, args, value in calls:
-        if name == "event_order":
+        if name == "scatter_route":
+            active, slot, slots, width, lane, destination = args
+            yield f"{lane} < {width}"
+            if active and not value:
+                yield f"{destination} < {slots} * {width}"
+        elif name == "scatter_word" and args[0]:
+            receipt, _, _, source, payload, _ = args
+            yield f"Equal ({source + 1} * 4294967296 + {payload}) {receipt}"
+        elif name == "event_order":
             older, newer, consecutive = args
             if consecutive:
                 yield f"Equal ({older} + 1) {newer}"

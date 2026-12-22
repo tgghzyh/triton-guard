@@ -7,11 +7,72 @@ It uses the native natural-number extension and needs no device or trace.
 bash rattle/theory/check.sh /absolute/path/to/antt
 ```
 
-[Lib.antt](src/Lib.antt) contains 54 checked declarations, including helper
+[Lib.antt](src/Lib.antt) contains 164 checked declarations, including helper
 functions and proof terms. The [script](check.sh) first checks the library
-without a cache. It then appends one false claim to each of 23 temporary
+without a cache. It then appends one false claim to each of 67 temporary
 copies. Each check must fail with exit status 1 and identify the expected
 claim as unprovable. A parse failure or an unexpected success fails the run.
+
+## Sealed schedules
+
+`sealed_length` counts a prefix whose cursor advances exactly once per
+event. `no_common_truncation` rules out closing a shorter prefix against a
+fixed seal. `projection_refinement` lifts an initial agreement and a
+one-step simulation to agreement after any finite number of steps.
+The simulation hypothesis must still hold for the implementation.
+
+In the [schedule model](../../docs/schedule.md), a pin can be one
+suspended holder's membership bit or a pending write. `pinned_interval`
+starts with a live pin and assumes local gain/drop balance, no drop,
+a bit-valued successor, a reference covering the pin and an allocation
+rule that forbids changing a referenced page's epoch. It derives that
+the pin survives and the epoch cannot change over the interval.
+`suspended_writer_exclusion` rules out a different holder's exclusive
+write at the end of any such prefix. `no_epoch_aba` handles later
+reallocation by showing that a positive number of unit increments
+cannot return to the original epoch.
+
+## Visibility of KV writes
+
+Fix one physical page in the [scheduler history](../../docs/schedule.md).
+State `n` means the state after exactly `n` events. Retain every global
+event index, including events on other pages. Project the runtime operations
+onto three actions for `publication_step` and `publication_tag`.
+
+| Action | Runtime event on this page | Next stamp | Next published generation |
+| --- | --- | --- | --- |
+| 0 | Read, share, nonfinal release or an unrelated event | Previous stamp | Previous tag |
+| 1 | Write or successful completion | Global sequence number + 1 | Current generation |
+| 2 | Allocation, issue or final release | 0 | 0 |
+
+Both fields start at zero. A nonclearing event must preserve the page's
+generation. These are local conditions on adjacent states. The theorem
+does not assume that a search for a producer succeeds.
+
+`published_has_stamp` proves that a positive published tag implies a
+positive stamp. For any finite prefix, `read_share_origin` needs only
+the generation checks from [`kv_consume`](../src/lib.rt) in addition to
+the transition rules. The current generation must be positive and equal
+to the published tag. The proof constructs a `Publisher` witness giving
+an index `i < n` with a write or completion at `i`, stamp `i + 1`, and
+the same generation as the consumer. Every event strictly between that
+producer and the consumer is neutral for this page. This identifies the
+latest producer, including when the very first event wrote the value.
+
+`no_revived_publication` rules out a timestamp pointing back to an older
+generation. Within one generation an issue also clears visibility.
+`empty_until_publish` proves that a page starting with stamp zero stays
+empty until a write or completion. `empty_since_clear` and
+`no_access_since_clear` need only the transitions from a chosen clear
+onward and the absence of a later publish. The stamp is zero regardless
+of the page's earlier contents, so the read/share guard cannot hold.
+
+The negative checks cover the one-based timestamp, a neutral event
+inventing a write, a clear preserving an old stamp or preventing a later
+publish, an older producer winning, missing generation stability,
+publishing the old generation and omitting the link between the two
+fields. The scheduler still has to validate page identity, ownership,
+quiescence and the ticket behind each completion.
 
 ## Pending writes
 
@@ -98,6 +159,27 @@ The proofs quantify over histories satisfying the stated premises.
 They rely on the caller matching operations to the correct physical
 page, draft row or buffer. The [Rattle state transitions](../README.md#state-carried-between-events)
 and replay checks enforce those premises on the supplied events.
+
+## Cache scatter
+
+Project a [scatter launch](../../docs/scatter-model.md) onto its active
+word stores. `scatter_bounds` proves that an in-range slot and lane
+produce an address strictly below `slots * width`.
+
+For store `j`, let `dest j` be its physical word index. `claim j` and
+`pool j` denote the receipt map and cache after the first `j` stores.
+Each store must start with an unclaimed destination, create a positive
+receipt and preserve every earlier claim. `claimed_through` inducts
+over the intervening stores. `scatter_unique` derives that two distinct
+stores cannot target the same address, even with identical payloads.
+
+The ideal operation writes the selected word and preserves all other
+words. `scatter_written` proves that no later admitted store changes an
+earlier payload. `scatter_untouched` proves that a word absent from the
+destination sequence retains its initial value. `scatter_exact` combines
+both conclusions with the uniqueness proof. These are properties of the
+abstract store sequence. The runtime evidence checks the instrumented
+addresses and entire synchronized readback against those properties.
 
 ## Scope
 

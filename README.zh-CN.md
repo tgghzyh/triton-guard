@@ -8,12 +8,14 @@
 
 如果你在改推理框架的调度器、缓存分配、投机解码或异步通信，Triton Guard 可以帮你把一连串操作放在一起检查。只要录下一小段历史，就能在 CPU 上找出第一次冲突，交给没有同款显卡、也没有模型权重的人复现。
 
+[3.1 版实测](docs/results/extended.md)覆盖双机 12 卡。用 CPU 就能[定位一次写错槽位的故障](docs/results/scatter-gpu/README.md)，或[复查 SGLang 的 21 次真实槽位复用](docs/results/sglang-gpu/README.md)。3.1 安装包自带这些记录。在 CPU 上运行 `triton-guard replay-gpu triton-6-wrong-address` 即可复现写错位置。安装[匹配的验证器](docs/tools.md#development-builds)后，运行 `triton-guard replay-gpu sglang-reuse --all-layers` 可以逐层形式化复核。下方快速上手适用于已发布的版本。
+
 ## 快速上手
 
 在 Python 3.10 或更新版本的虚拟环境里，打开一个空目录。下面的例子随安装包提供，不需要 GPU、模型或外部证明工具。
 
 ```sh
-python -m pip install triton-guard==3.0.0
+python -m pip install triton-guard==3.1.0
 triton-guard minimize --continuity --out resumed
 triton-guard verify resumed
 ```
@@ -86,7 +88,47 @@ triton-guard verify-trace generation/trace.jsonl --model prefix \
   --coverage generation/scheduler.jsonl --require-coverage --json
 ```
 
+### 按问题选检查项
+
+下面的示例只用 Python 就能运行。[安装验证器](docs/tools.md)后，在命令末尾加上 `--require-formal`，就能要求 AnTT 和 Rattle 都通过。
+
+| 命令 | 能回答的问题 |
+| --- | --- |
+| [`triton-guard memory --example`](docs/memory.md) | 两个流的读写有没有缺失同步依赖？读到的是最后一次可见写入吗？ |
+| [`triton-guard attention --example`](docs/attention.md) | 换 RoPE 排布、窗口或补齐方式后，注意力输出是否仍然符合预期？ |
+| [`triton-guard quantization --example`](docs/quantization.md) | FP8 和 INT4 点积算到这一步，量化误差上界是多少？ |
+| [`triton-guard recovery --example`](docs/recovery.md) | 主副本故障后，未提交的数据或旧确认消息是否影响了恢复结果？ |
+| [`triton-guard progress --example`](docs/progress.md) | 遵循先进先出、限制连续空转次数时，每个请求是否在期限内得到服务？ |
+
+[证明和实测范围](docs/assurance.md)逐项列出了前提。程序会把 Python 判定与 Rattle 函数的对应实现逐项核对，严格模式还会调用编译好的验证器复算。
+
+### 框架和工作负载检查
+
+| 想排查的问题 | 采集方法 |
+| --- | --- |
+| 写错槽位，或改动了相邻数据 | [记录实际写入地址](docs/scatter-model.md)，或[回读 vLLM 缓存](docs/vllm-scatter-capture.md)。 |
+| 新请求复用了上个请求的槽位 | [用 `--reuse` 运行 SGLang](docs/sglang-service.md#exercise-real-slot-reuse)，复核代际、前缀和逐层写入地址。 |
+| 跨机异步 SUM 提前复用了缓冲区 | [在两台机器上采集](docs/multinode.md)，核对各个 rank 的操作顺序和结果。 |
+| 请求被抢占或异步写还没完成时，KV 页就被复用 | 用 `triton-guard schedule --example` [回放三个并发请求](docs/schedule.md)。 |
+| 跨机广播后某个 rank 读回了旧数据 | [用独立的 rank 记录核对 KV 写入与读回](docs/distributed-kv.md)。 |
+| 引擎升级让生成结果发生变化 | [用 HF FP32 逐步重算，比较 vLLM 和 SGLang 的 token 与对数概率](docs/numerics.md)。 |
+
+运行 `triton-guard compatibility` 可[核对本机依赖与实测环境](docs/compatibility-matrix.md)。
+拿到失败记录后，用 [`diagnose`](docs/diagnose.md) 缩短复现步骤，离线打开 `index.html` 查看出错位置。
+
+装好 3.1 和[对应的验证器](docs/tools.md#development-builds)后，下面两条命令都能在 CPU 上复现。
+
+```sh
+triton-guard schedule --example --require-formal --json
+triton-guard numerics example --require-formal --json
+```
+
+第一条会列出每次读或共享来自哪一次有效写入。第二条对比 vLLM、SGLang 各 8 个生成位置与 HF FP32 的结果，数据采自 A10。
+给第二条加上 `--atol 0 --rtol 0`，可以复现选中同一个 token、对数概率有差异的情形。
+
 ## Rattle 证明了什么
+
+[3.1 版本](docs/results/extended.md)已检查 [96 个 Rattle 函数契约](docs/contract-inventory.md)。
 
 1. **源码契约**　[Rattle 库](rattle/README.md)定义了地址计算和状态更新的规则。[3.0 源码检查](docs/results/verification-3.md)证明了 71 个函数契约，还逐个改坏实现，确认 71 个错误版本都被拒绝。[AnTT](rattle/theory/README.md)核验了归纳命题。
 2. **一次具体运行**　Python 根据原始记录重建事件，另一套读取逻辑核对输入和判断的对应关系。编译后的 Rattle 程序回放这些判断，AnTT 核验算术断言。可以将[严格检查放进 CI](docs/formal-ci.md)。

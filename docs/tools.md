@@ -6,7 +6,16 @@ evaluates the contract functions on the recorded inputs and on known
 controls. To check the contracts themselves against edited Rattle source,
 use the [source build](cold-build.md).
 
-## Quick start
+## Development builds
+
+The `3.1.0` wheel includes the six [CPU replay examples](results/extended.md).
+Use `triton-guard replay-gpu sglang-reuse` to inspect a real trial without
+any compiler. For strict checks, run `triton-guard tools install`, or use the offline kit
+below. Run `triton-guard tools doctor` to verify the cached pair.
+A development build never downloads release assets. The 3.0.0 driver
+lacks the scatter operations. Each tool pair has a separate cache.
+
+## Quick start for the stable release
 
 Use Linux x86-64 with AVX2, glibc 2.34 or newer, `libgcc_s.so.1`, mounted
 procfs and support for executable sealed memory files. Use the Linux
@@ -47,19 +56,22 @@ bash install.sh "$HOME/tg-3"
 ```
 
 Choose a new directory. This requires Bash, sha256sum, Python 3.10+ with
-venv and either pip supporting `--python` or ensurepip. The installer
+venv. It prefers a pip supporting `--python` or ensurepip. If neither
+exists, it extracts only this pure Python wheel into the new virtual
+environment and installs a private launcher. The installer
 checks the contents against the local manifest, creates a private
 environment, installs both pinned tools and checks a real ticket
 history. It does not modify shell startup files. Verify the archive's
 digest against a trusted source before extracting it.
 
 To assemble a kit from [checked release inputs](formal-ci.md), run
-`python ci/offline_bundle.py --tools release-tools --dist dist --out triton-guard-3.0.0-linux-x86_64.tar.gz`
+`python ci/offline_bundle.py --tools release-tools --dist dist --out triton-guard-3.1.0-linux-x86_64.tar.gz`
 from the source checkout. The installer can also use the pair separately
 as described below.
 
-On a connected machine, collect the two exact files from the
-[matching release](https://github.com/tgghzyh/triton-guard/releases/tag/v3.0.0).
+For the published package, collect the two files from its matching
+[release](https://github.com/tgghzyh/triton-guard/releases).
+For a development build, use the pair from the checked source build.
 Copy them to one directory, preserving the filenames.
 
 * `triton-guard-antt-linux-x86_64`
@@ -81,10 +93,36 @@ package. For a local build with different hashes, supply the explicit
 `--antt` and `--rattle` paths described in the
 [proof guide](trace-proofs.md) after verifying the build independently.
 
+## Windows with WSL2
+
+Use 64-bit PowerShell with a Linux x86-64 WSL2 distribution meeting
+the requirements above. Check the archive digest and unpack the kit on
+a Windows drive accessible to WSL. In that directory, choose the
+distribution name from `wsl.exe --list --verbose`. Run these commands
+as a regular user. The example uses Ubuntu.
+
+```powershell
+.\triton-guard.ps1 -Distribution Ubuntu -Install
+.\triton-guard.ps1 -Distribution Ubuntu sample scatter --out 'cache writes.jsonl'
+.\triton-guard.ps1 -Distribution Ubuntu verify-trace 'cache writes.jsonl' --model scatter --json
+```
+
+If your distribution starts as root, include `-LinuxUser NAME` in each
+invocation. The installation goes into
+`~/.local/share/triton-guard/<version>` on the Linux filesystem. For another
+installation choose a fresh name with `-Instance NAME` each time.
+The wrapper forwards each argument to the Linux CLI and preserves its
+exit status. Use relative filenames in your current directory or paths
+as seen by Linux. This path requires no Windows Python, pip or GPU.
+Both native executables run under WSL2. No execution policy or system
+package is changed.
+
 ## What the checks cover
 
 The default directory is
-`~/.cache/triton-guard/tools-v3.0.0-linux-x86_64`. Set
+`~/.cache/triton-guard/tools-v<version>-linux-x86_64-<pair>`. The suffix is
+the first 16 hex digits of the SHA-256 of both pinned digest strings
+in AnTT, replay order. Each executable still gets its full digest check. Set
 `XDG_CACHE_HOME` to a private absolute directory to replace the
 `~/.cache` prefix. Each version has its own pair. Installation takes an
 exclusive lock, stages both files together, checks their hashes and runs

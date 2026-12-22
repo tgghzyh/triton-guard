@@ -39,6 +39,12 @@ CUDA_CASES = (
 
 
 def examples(all_captures):
+    yield (
+        "scatter",
+        ROOT / "examples/scatter.jsonl",
+        "ok",
+        ROOT / "examples/plans/scatter.jsonl",
+    )
     for model, label, kind in CASES:
         yield model, ROOT / "examples" / (label + ".jsonl"), kind, None
     for model, label, kind, plan in CUDA_CASES:

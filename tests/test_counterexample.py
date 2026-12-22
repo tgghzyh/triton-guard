@@ -71,6 +71,13 @@ class CounterexampleTests(unittest.TestCase):
                 "stale_source",
                 5,
             ),
+            (
+                "scatter",
+                EX / "scatter.jsonl",
+                PLANS / "scatter.jsonl",
+                "value_mismatch",
+                1,
+            ),
             ("tickets", EX / "tickets.jsonl", None, "wrong_ticket_generation", 4),
         ):
             with self.subTest(model=model):
@@ -85,7 +92,10 @@ class CounterexampleTests(unittest.TestCase):
                 self.assertFalse(report["full_check"])
                 self.assertEqual(report["finding"]["kind"], kind)
                 self.assertEqual(report["finding"]["line"], line)
-                self.assertTrue(report["finding"]["related_lines"])
+                if line == 1:
+                    self.assertEqual(report["finding"]["related_lines"], [])
+                else:
+                    self.assertTrue(report["finding"]["related_lines"])
                 self.assertEqual(
                     report["original"]["coverage_sha256"],
                     report["witness"]["coverage_sha256"],
@@ -106,6 +116,28 @@ class CounterexampleTests(unittest.TestCase):
                 self.assertFalse(
                     check_proof(out / "proof", against=original, expect=kind, **opts).ok
                 )
+
+    def test_scatter_edits_retain_the_external_plan(self):
+        original = EX / "scatter.jsonl"
+        for kind in (
+            "wrong_address",
+            "missing_write",
+            "unexpected_write",
+            "untouched_changed",
+            "state_mismatch",
+        ):
+            with self.subTest(kind=kind):
+                opts = dict(
+                    model="scatter", coverage=PLANS / "scatter.jsonl", kind=kind
+                )
+                out = self.root / kind
+                report = counterexample(original, out=out, **opts)
+                self.assertEqual(report, counterexample(original, check=out, **opts))
+                self.assertEqual(report["witness"]["kind"], kind)
+                self.assertEqual(
+                    report["edit"]["line"], 2 if kind == "state_mismatch" else 1
+                )
+                self.assertIn("KV scatter", (out / "index.html").read_text("utf-8"))
 
     def test_existing_findings_identify_the_correct_line(self):
         for name, model, path, kind, line, related in (

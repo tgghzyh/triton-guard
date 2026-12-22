@@ -1,0 +1,1 @@
+{"operator": "vllm._custom_ops.reshape_and_cache_flash", "address_evidence": "inferred_from_unique_final_words", "missing_marker": -1, "layout": "NHD", "heads": 1, "head_dim": 64, "dtype": "fp16", "kv_cache_dtype": "auto", "torch": "2.14.0+cu130", "vllm": "0.35.0rc1.dev861+gcf8d44537", "cuda": "13.0", "launches": 2}

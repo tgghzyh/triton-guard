@@ -24,6 +24,8 @@ case "${1:-}" in
         python3 -m triton_guard tools install --from-dir "$TG_ASSETS" --json
         ;;
     release)
+        python3 -B ci/check_contract_inventory.py
+        python3 -B ci/check_refinement.py
         python3 -m triton_guard tools install --json
         ;;
     *)
@@ -48,9 +50,20 @@ if [[ "$1" == source ]]; then
     export RATTLE_BIN="$TRITON_GUARD_REPLAY_OUT"
 else
     python3 rattle/replay/compare.py "$RATTLE_BIN"
+    python3 -Bu ci/check_scheduler.py "$RATTLE_BIN"
+    python3 -Bu ci/check_schedule_graph.py "$RATTLE_BIN"
     python3 -u ci/check_proofs.py
     python3 -u ci/check_models.py --require-formal --all-captures
 fi
+python3 -B ci/check_inference.py "$RATTLE_BIN"
+python3 -B ci/check_decisions.py "$RATTLE_BIN"
+for model in attention memory quantization recovery progress; do
+    python3 -m triton_guard "$model" --example --require-formal --json \
+        --antt "$ANTT_BIN" --rattle "$RATTLE_BIN"
+done
+python3 -m triton_guard verify-trace examples/scatter.jsonl --model scatter \
+    --coverage examples/plans/scatter.jsonl --require-coverage --json \
+    --antt "$ANTT_BIN" --rattle "$RATTLE_BIN"
 for case in short boundary; do
     d="docs/results/vllm-3/$case"
     python3 -m triton_guard verify-trace "$d/trace.jsonl" --model prefix \
@@ -66,6 +79,10 @@ for action in out check; do
     python3 -m triton_guard counterexample "$d/trace.jsonl" --model prefix \
         --coverage "$d/scheduler.jsonl" --require-coverage --kind page_changed \
         "--$action" "$work/changed" --require-formal --json \
+        --antt "$ANTT_BIN" --rattle "$RATTLE_BIN"
+    python3 -m triton_guard counterexample examples/scatter.jsonl \
+        --model scatter --coverage examples/plans/scatter.jsonl --kind untouched_changed \
+        "--$action" "$work/stray" --require-formal --json \
         --antt "$ANTT_BIN" --rattle "$RATTLE_BIN"
     python3 -m triton_guard counterexample examples/speculation-model.jsonl \
         --model speculation --coverage examples/plans/sglang.jsonl --kind stale_source \

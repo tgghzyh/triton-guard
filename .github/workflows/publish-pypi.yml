@@ -1,11 +1,11 @@
-name: Publish Triton Guard 3.0.0 to PyPI
+name: Publish Triton Guard 3.1.0 to PyPI
 
 on: workflow_dispatch
 
 permissions: {}
 
 concurrency:
-  group: pypi-triton-guard-3.0.0
+  group: pypi-triton-guard-3.1.0
   cancel-in-progress: false
 
 jobs:
@@ -15,7 +15,7 @@ jobs:
     timeout-minutes: 10
     environment:
       name: pypi
-      url: https://pypi.org/project/triton-guard/3.0.0/
+      url: https://pypi.org/project/triton-guard/3.1.0/
     permissions:
       contents: read
       id-token: write
@@ -27,22 +27,22 @@ jobs:
         run: |
           set -euo pipefail
           repo=tgghzyh/triton-guard
-          sha=$(gh api "repos/$repo/commits/refs/tags/v3.0.0" --jq '.sha')
-          test "$sha" = 59e94ade982f91d4e632fe2616d4fcc88d402758
-          stable=$(gh release view v3.0.0 --repo "$repo" --json isDraft,isPrerelease \
+          sha=$(gh api "repos/$repo/commits/refs/tags/v3.1.0" --jq '.sha')
+          test "$sha" = b4ceee60eb98111bd8e4c56e8cab57078aabfbef
+          stable=$(gh release view v3.1.0 --repo "$repo" --json isDraft,isPrerelease \
             --jq '(.isDraft == false and .isPrerelease == false)')
           test "$stable" = true
           mkdir release dist
-          gh release download v3.0.0 --repo "$repo" --dir release
+          gh release download v3.1.0 --repo "$repo" --dir release
           (
             cd release
             shopt -s dotglob nullglob
             files=(*)
             test "${#files[@]}" -eq 7
-            echo "4fdf3862a541dcfff84de2b2ef96c86c71eda0304579f4cce0a5173947c5d1ed  SHA256SUMS" | sha256sum --check --strict
+            echo "ed67cbaade7a2f3fcdfb99cd21c715904122d1f29c908b62d310671dfa737127  SHA256SUMS" | sha256sum --check --strict
             sha256sum --check --strict SHA256SUMS
           )
-          cp release/triton_guard-3.0.0-py3-none-any.whl release/triton_guard-3.0.0.tar.gz dist/
+          cp release/triton_guard-3.1.0-py3-none-any.whl release/triton_guard-3.1.0.tar.gz dist/
 
       - name: Publish the verified files with Trusted Publishing
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3

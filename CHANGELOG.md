@@ -1,5 +1,11 @@
 # Changes
 
+## Unreleased
+
+- [Replay speculative decoding records](docs/spec-decode.md) with
+  `triton-guard spec-decode` or `check_spec_decode`. Compare returned tokens
+  and candidate score bits, and check how a draft budget is allocated.
+
 ## 3.1.0
 
 - [Check stream visibility and races](docs/memory.md), including readbacks

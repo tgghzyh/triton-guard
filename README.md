@@ -82,6 +82,7 @@ an NVIDIA A10 using only the installed package. This is a metadata audit.
 | Did a paused request lose its prefix after another request wrote to the same page? | [Capture a vLLM worker](docs/framework-capture.md#vllm-v1-in-process-generation) and check [prefix continuity](docs/prefix-model.md). |
 | Did a delayed write finish after the block changed owners? | [Record ownership](docs/ownership-model.md) and [track write tickets](docs/ticket-model.md) through cancellation and completion. |
 | Did speculative decoding copy state from a rejected path or an older round? | [Observe supported SGLang callbacks](docs/framework-capture.md) and [verify the selected source](docs/speculation-model.md). |
+| Do speculative token IDs and candidate scores match the reference? Is each request's share of the draft budget correct? | [Replay fixed inputs from a source checkout](docs/spec-decode.md). |
 | Did ranks disagree on an all-reduce or reuse a buffer before completion? | [Record asynchronous in-place SUMs](docs/collective-capture.md) on each rank. |
 | Can another reviewer reproduce a suspected failure? | [Reduce a trace](docs/reproduce.md) or [generate and recheck a single-field counterexample](docs/counterexamples.md) with an offline HTML report. |
 

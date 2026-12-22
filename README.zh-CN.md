@@ -60,6 +60,7 @@ triton-guard audit-run --example boundary
 | 暂停的请求恢复后，缓存前缀还在吗？ | [采集 vLLM worker](docs/framework-capture.md#vllm-v1-in-process-generation)，再[检查跨批次前缀](docs/prefix-model.md)。 |
 | 异步写入完成时，原来的页是否已分给另一个请求？ | 记录[页所有权](docs/ownership-model.md)及[写入、取消和完成事件](docs/ticket-model.md)。 |
 | 投机解码有没有复制已被拒绝的候选，或读到上一轮的状态？ | 接入[指定的 SGLang 回调](docs/framework-capture.md)，再[复核选中的路径和来源](docs/speculation-model.md)。 |
+| 投机解码的返回 token 和跨卡候选分数与参考结果一致吗？给定总预算后，每个请求分到的草稿数量正确吗？ | [从源码安装，回放固定输入](docs/spec-decode.md)。 |
 | 多个进程的 all-reduce 顺序一致吗？缓冲区是否提前复用？ | 给每个 rank 记录[异步原地 SUM](docs/collective-capture.md)。 |
 | 想让维护者复现故障，或验证检查器能否发现改错的字段？ | [精简现有故障](docs/reproduce.md)，或[生成单字段反例](docs/counterexamples.md)并查看离线 HTML 报告。 |
 

@@ -19,6 +19,7 @@ from .proof_suite import TraceProof, TraceVerification, check_proof, prove_trace
 from .repro import minimize
 from .rollback import RollbackCheck, check_rollback, sglang_verify_events
 from .run import RunCheck, audit_run
+from .spec_decode import check_spec_decode
 from .speculative import SpeculativeCheck, check_speculative
 from .ticket_model import TicketTrace
 from .trace import TraceCheck, TraceWriter, read_events, replay
@@ -63,6 +64,7 @@ __all__ = [
     "check_paged_kv",
     "check_proof",
     "check_rollback",
+    "check_spec_decode",
     "check_speculative",
     "check_tensor",
     "check_writes",

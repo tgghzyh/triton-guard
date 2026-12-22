@@ -35,6 +35,7 @@ case "${1:-}" in
 esac
 
 python3 -m triton_guard tools doctor --json | tee "$work/tools.json"
+python3 -m triton_guard spec-decode examples/spec-decode.jsonl --require-formal
 python3 -m triton_guard check --rows 1 --cols 2 --stride 2 --kernel-stride 4 --installed-rattle --json
 python3 -m triton_guard verify-trace examples/prefix-model.jsonl --model prefix --out "$work/proof" --json
 python3 -m triton_guard check-proof "$work/proof" --against examples/prefix-model.jsonl --model prefix --require-formal --json

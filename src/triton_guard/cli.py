@@ -40,6 +40,7 @@ from .run import audit_run
 from .schedule import register_schedule, run_schedule
 from .sglang_capture import register_sglang_capture, run_sglang_capture
 from .sglang_service import register_service, run_service
+from .spec_decode import register_spec_decode, run_spec_decode
 from .speculative import check_speculative
 from .tools import register_tools, run_tools, verified_tools
 from .trace import read_events
@@ -215,6 +216,7 @@ def main(argv: list[str] | None = None) -> int:
     register_diagnose(commands)
     register_distributed_kv(commands)
     register_numerics(commands)
+    register_spec_decode(commands)
     register_memory(commands)
     register_quantization(commands)
     register_progress(commands)
@@ -444,6 +446,8 @@ def main(argv: list[str] | None = None) -> int:
                 return run_diagnose(args)
             if args.command == "distributed-kv":
                 return run_distributed_kv(args)
+            if args.command == "spec-decode":
+                return run_spec_decode(args)
             if args.command == "numerics":
                 return run_numerics(args)
             if args.command == "memory":
